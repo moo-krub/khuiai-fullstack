@@ -47,18 +47,36 @@ async function streamMockResponse(controller: ReadableStreamDefaultController, c
   return fullResponse;
 }
 
-async function streamOpenAIResponse(
-  controller: ReadableStreamDefaultController,
-  character: { name: string; personality: string; background: string },
+/**
+ * Models to try, in order. Daily token quotas are per provider, so when the
+ * primary provider is exhausted the next entry — deliberately a different
+ * provider — keeps real AI replies flowing instead of dropping every user to the
+ * mock streamer. See CLAUDE.md for the measured latency/quota trade-offs.
+ */
+function modelChain(): string[] {
+  const primary = process.env.AI_MODEL || 'gpt-4o-mini';
+  const fallbacks = (process.env.AI_FALLBACK_MODELS || '')
+    .split(',')
+    .map(m => m.trim())
+    .filter(Boolean);
+  return [...new Set([primary, ...fallbacks])];
+}
+
+/**
+ * Start an upstream completion, throwing unless it is a usable stream. Opening is
+ * kept separate from reading so a quota rejection — which arrives as JSON before
+ * any token — can be retried on another model without the client having seen
+ * half an answer.
+ */
+async function openUpstream(
+  model: string,
+  systemPrompt: string,
   messages: Array<{ role: string; content: string }>,
   userMessage: string
-): Promise<string> {
+): Promise<Response & { body: ReadableStream<Uint8Array> }> {
   const apiKey = process.env.OPENAI_API_KEY;
   const baseUrl = process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1';
-  const model = process.env.AI_MODEL || 'gpt-4o-mini';
   const maxTokens = Number(process.env.AI_MAX_TOKENS) || 800;
-
-  const systemPrompt = `คุณคือ ${character.name} ${character.personality}. ${character.background}. พูดภาษาไทยเป็นธรรมชาติ ห้ามพูดว่าตัวเองเป็น AI`;
 
   const response = await fetch(`${baseUrl}/chat/completions`, {
     method: 'POST',
@@ -75,10 +93,41 @@ async function streamOpenAIResponse(
     }),
   });
 
-  // Upstream errors (bad key, unknown model, quota) return JSON, not a stream.
-  // Throw so the caller can fall back to the Thai mock streamer.
+  // Upstream errors (bad key, unknown model, exhausted quota) return JSON, not a
+  // stream, so surface them as failures rather than streaming an empty reply.
   if (!response.ok || !response.body) {
-    throw new Error(`AI upstream ${response.status}`);
+    const detail = await response.text().catch(() => '');
+    throw new Error(`AI upstream ${response.status} for ${model}: ${detail.slice(0, 200)}`);
+  }
+  return response as Response & { body: ReadableStream<Uint8Array> };
+}
+
+async function streamOpenAIResponse(
+  controller: ReadableStreamDefaultController,
+  character: { name: string; personality: string; background: string },
+  messages: Array<{ role: string; content: string }>,
+  userMessage: string
+): Promise<string> {
+  const systemPrompt = `คุณคือ ${character.name} ${character.personality}. ${character.background}. พูดภาษาไทยเป็นธรรมชาติ ห้ามพูดว่าตัวเองเป็น AI`;
+
+  const chain = modelChain();
+  let response: (Response & { body: ReadableStream<Uint8Array> }) | undefined;
+  const failures: string[] = [];
+
+  for (const model of chain) {
+    try {
+      response = await openUpstream(model, systemPrompt, messages, userMessage);
+      if (failures.length) {
+        console.warn(`AI fallback: served by ${model} after ${failures.length} failure(s)`);
+      }
+      break;
+    } catch (error) {
+      failures.push(`${model}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  if (!response) {
+    throw new Error(`All AI models failed — ${failures.join(' | ')}`);
   }
 
   let fullContent = '';
@@ -88,31 +137,42 @@ async function streamOpenAIResponse(
   // buffer both the bytes (stream: true) and the partial trailing line.
   let buffer = '';
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
 
-    const lines = buffer.split('\n');
-    buffer = lines.pop() ?? '';
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
 
-    for (const raw of lines) {
-      const line = raw.trim();
-      if (!line.startsWith('data:')) continue;
-      const data = line.slice(5).trim();
-      if (data === '[DONE]') {
-        controller.enqueue(new TextEncoder().encode('data: [DONE]\n\n'));
-        return fullContent;
-      }
-      try {
-        const parsed = JSON.parse(data);
-        const content = parsed.choices?.[0]?.delta?.content || '';
-        if (content) {
-          fullContent += content;
-          controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ content })}\n\n`));
+      for (const raw of lines) {
+        const line = raw.trim();
+        if (!line.startsWith('data:')) continue;
+        const data = line.slice(5).trim();
+        if (data === '[DONE]') {
+          controller.enqueue(new TextEncoder().encode('data: [DONE]\n\n'));
+          return fullContent;
         }
-      } catch {}
+        try {
+          const parsed = JSON.parse(data);
+          const content = parsed.choices?.[0]?.delta?.content || '';
+          if (content) {
+            fullContent += content;
+            controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ content })}\n\n`));
+          }
+        } catch {}
+      }
     }
+  } catch (error) {
+    // The connection dropped mid-reply. Keep whatever reached the client and end
+    // the stream cleanly — replaying a mock answer on top would read as the
+    // character contradicting itself. With nothing sent yet, let the caller fall
+    // back instead.
+    if (!fullContent) throw error;
+    console.warn('AI stream interrupted after partial reply:', error);
+    controller.enqueue(new TextEncoder().encode('data: [DONE]\n\n'));
+    return fullContent;
   }
 
   // Some providers (e.g. OKMD) close the stream without a [DONE] sentinel.
@@ -155,7 +215,9 @@ export async function POST(request: Request, { params }: { params: { id: string 
             assistantContent = await streamMockResponse(controller, conversation.character, content.trim());
           }
         } catch (error) {
-          // Fallback to mock on error
+          // Every model in the chain refused before sending a token, so keep the
+          // conversation alive with the scripted Thai reply.
+          console.error('AI unavailable, using mock streamer:', error);
           assistantContent = await streamMockResponse(controller, conversation.character, content.trim());
         } finally {
           // Save assistant message
