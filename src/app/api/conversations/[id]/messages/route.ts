@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { getAuthUser } from '@/lib/auth';
+import { checkRateLimit } from '@/lib/rate-limit';
 
 export async function GET(request: Request, { params }: { params: { id: string } }) {
   try {
@@ -31,6 +32,24 @@ const MOCK_RESPONSES = [
   'อ๊ะ! คำถามที่ดีมากเลย~ ฉันว่า... *คิดสักครู่* มันขึ้นอยู่กับสถานการณ์นะ ขอบอกแบบนี้ได้ไหม? 🤔',
   'เย่! ชวนคุยเรื่องนี้เถอะ~ ฉันว่ามันน่าตื่นเต้นมากเลย อยากรู้ว่าเธอคิดยังไงด้วย! 💫',
 ];
+
+/** How many past turns are replayed to the model as context. */
+const HISTORY_TURNS = Number(process.env.AI_HISTORY_TURNS) || 20;
+
+/**
+ * Per-account ceiling on chat replies. Generous for a person typing, but it stops one
+ * account from looping the endpoint and spending the whole shared daily AI quota.
+ */
+const CHAT_LIMIT = Number(process.env.CHAT_RATE_LIMIT) || 30;
+const CHAT_WINDOW_MS = Number(process.env.CHAT_RATE_WINDOW_MS) || 60_000;
+
+/**
+ * The per-minute ceiling only stops bursts — a reply takes seconds, so sequential
+ * requests never reach it. This daily cap is what actually keeps one account from
+ * spending the platform's whole shared token budget for the day.
+ */
+const CHAT_DAILY_LIMIT = Number(process.env.CHAT_DAILY_LIMIT) || 200;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 async function streamMockResponse(controller: ReadableStreamDefaultController, character: { name: string; personality: string }, userMessage: string): Promise<string> {
   const response = MOCK_RESPONSES[Math.floor(Math.random() * MOCK_RESPONSES.length)];
@@ -87,7 +106,9 @@ async function openUpstream(
       max_tokens: maxTokens,
       messages: [
         { role: 'system', content: systemPrompt },
-        ...messages.slice(-10).map(m => ({ role: m.role.toLowerCase() === 'user' ? 'user' : 'assistant', content: m.content })),
+        // Already limited to the most recent HISTORY_TURNS by the caller; slicing
+        // again here used to throw away half of the context that was fetched.
+        ...messages.map(m => ({ role: m.role.toLowerCase() === 'user' ? 'user' : 'assistant', content: m.content })),
         { role: 'user', content: userMessage },
       ],
     }),
@@ -195,15 +216,38 @@ export async function POST(request: Request, { params }: { params: { id: string 
     const { content } = await request.json();
     if (!content?.trim()) return NextResponse.json({ error: 'Message content is required' }, { status: 400 });
 
-    // Save user message
-    await db.message.create({ data: { conversationId: params.id, role: 'USER', content: content.trim() } });
+    // Checked after validation so a malformed request does not consume quota.
+    const burst = checkRateLimit(`chat:min:${authUser.userId}`, CHAT_LIMIT, CHAT_WINDOW_MS);
+    if (!burst.allowed) {
+      return NextResponse.json(
+        { error: 'ส่งข้อความเร็วเกินไป กรุณารอสักครู่' },
+        { status: 429, headers: { 'Retry-After': String(burst.retryAfter) } }
+      );
+    }
+    const daily = checkRateLimit(`chat:day:${authUser.userId}`, CHAT_DAILY_LIMIT, DAY_MS);
+    if (!daily.allowed) {
+      return NextResponse.json(
+        { error: 'คุณคุยครบโควตาของวันนี้แล้ว พรุ่งนี้มาคุยกันต่อนะ' },
+        { status: 429, headers: { 'Retry-After': String(daily.retryAfter) } }
+      );
+    }
 
-    // Get conversation history
-    const history = await db.message.findMany({
-      where: { conversationId: params.id },
-      orderBy: { createdAt: 'asc' },
-      take: 20,
+    const userMessage = await db.message.create({
+      data: { conversationId: params.id, role: 'USER', content: content.trim() },
     });
+
+    // Take the most RECENT turns: ordering ascending with `take` returned the
+    // oldest 20 messages instead, so past 20 messages a character was still being
+    // told only how the conversation opened and never learned what was just said.
+    // The message saved above is excluded because it is appended separately —
+    // including it sent the user's line to the model twice.
+    const recent = await db.message.findMany({
+      where: { conversationId: params.id, id: { not: userMessage.id } },
+      orderBy: { createdAt: 'desc' },
+      take: HISTORY_TURNS,
+      select: { role: true, content: true },
+    });
+    const history = recent.reverse();
 
     const stream = new ReadableStream({
       async start(controller) {

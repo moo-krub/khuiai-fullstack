@@ -15,6 +15,16 @@ npm run db:studio      # Prisma Studio
 npm run db:seed        # seed หลัก (ตามด้วย db:seed:site / :characters / :universes / :creators)
 ```
 
+**สคริปต์ verify ที่ suite ทำแทนไม่ได้** (รันเองเมื่อแตะส่วนที่เกี่ยวข้อง):
+```bash
+node scripts/verify-ai-context.mjs    # ตรวจ prompt ที่ส่งเข้าโมเดลจริง ผ่าน stub AI (ไม่กินโควตา)
+node scripts/verify-rate-limit.mjs    # ตรวจ rate limit แบบแม่นยำ ผ่าน stub AI
+TEST_BASE_URL=http://localhost:3000 node scripts/stress-economy.mjs   # race ของระบบเหรียญ
+OKMD_KEY=... node scripts/bench-ai-models.mjs                          # เทียบโมเดล/โควตา
+```
+สองตัวแรกตั้ง stub OpenAI-compatible ขึ้นมาแล้วชี้แอปไปที่ stub — จำเป็นเพราะ E2E เป็น
+opaque-box จึงมองไม่เห็น prompt ที่ส่ง upstream ซึ่งเป็นเหตุที่บั๊ก context หลุดมานาน
+
 - Windows/PowerShell: ตั้ง env แบบ `$env:TEST_BASE_URL="http://localhost:3000"; npm test`
 - ไม่มี test framework ภายนอก — runner เขียนเองใน `tests/runner.ts`
 
@@ -122,6 +132,18 @@ OKMD ตอบ **401 `{"error":"Invalid model"}`** สำหรับโมเ�
 
 **Prisma** — field ใน DB เป็น camelCase (`isPublic`, `chatCount`, `avatarUrl`, `createdAt`)
 แต่ API contract บางที่เป็น snake_case ตาม `PROJECT.md` — เช็คของจริงใน route ก่อนแก้
+**client ส่ง snake_case จริง** (`is_public`, `avatar_url`, `character_id`, `package_id`)
+route ใหม่ต้องรับทั้งสองแบบ — เคยมีบั๊กที่อ่านแค่ camelCase แล้วตัวละคร private ถูกสร้างเป็น public
+
+**Migrations** — มี `prisma/migrations/0_init` เป็น baseline แล้ว (สร้างจาก `migrate diff`
+แล้ว `migrate resolve --applied`) ต่อจากนี้**เปลี่ยน schema ต้องสร้าง migration** ไม่ใช่ `db push`
+เช็คว่าตรงกันด้วย `npx prisma migrate status`
+
+**Rate limiting** — `src/lib/rate-limit.ts` เก็บ state ใน memory ของ process
+ถูกต้องสำหรับ instance เดียว แต่ถ้า scale หลาย instance แต่ละตัวจะปล่อยเต็มโควตา
+ต้องเปลี่ยนเป็น shared store ก่อน แชทมี 2 ชั้น: burst (30/นาที) กัน spam
+และ daily (200/วัน) ซึ่งเป็นตัวที่กันโควตา AI จริง — burst แบบเรียงกันไม่มีทางถึงเพราะ
+แต่ละ reply ใช้เวลาเป็นวินาที
 
 ## Env
 

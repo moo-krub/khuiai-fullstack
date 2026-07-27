@@ -4,6 +4,11 @@ import { db } from '@/lib/db';
 import { signToken } from '@/lib/auth';
 import { allocateHandle, formatUser, isUniqueViolation } from '@/lib/user-identity';
 
+/** Matches the check in src/app/register/page.tsx. */
+const MIN_PASSWORD_LENGTH = 6;
+/** bcrypt only hashes the first 72 bytes. */
+const MAX_PASSWORD_BYTES = 72;
+
 export async function POST(request: Request) {
   try {
     const body = await request.json();
@@ -20,6 +25,20 @@ export async function POST(request: Request) {
 
     if (!email || !password || (!requestedHandle && !displayName)) {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
+    }
+
+    // The register page enforced this client-side only, so posting straight to the
+    // API accepted a one-character password.
+    if (typeof password !== 'string' || password.length < MIN_PASSWORD_LENGTH) {
+      return NextResponse.json(
+        { error: `Password must be at least ${MIN_PASSWORD_LENGTH} characters` },
+        { status: 400 }
+      );
+    }
+    // bcrypt silently ignores bytes past 72, which would make a long password
+    // weaker than it looks; reject rather than truncate.
+    if (Buffer.byteLength(password, 'utf8') > MAX_PASSWORD_BYTES) {
+      return NextResponse.json({ error: 'Password is too long' }, { status: 400 });
     }
 
     if (await db.user.findUnique({ where: { email }, select: { id: true } })) {

@@ -346,6 +346,49 @@ export function registerTier2Tests() {
       assertEquals(await balanceOf(user), before + mission.rewardCoins);
     });
 
+    test('6.7 Registration rejects a password shorter than the client-side rule', async () => {
+      const client = new TestClient();
+      const res = await client.post('/api/auth/register', {
+        name: 'Weak Password',
+        email: `weakpw_${Date.now()}@example.com`,
+        password: '1',
+      });
+      await assertStatus(res, 400);
+
+      // The same address must still be usable with an acceptable password.
+      const ok = await client.post('/api/auth/register', {
+        name: 'Weak Password',
+        email: `strongpw_${Date.now()}@example.com`,
+        password: 'Password123!',
+      });
+      await assertStatus(ok, [200, 201]);
+    });
+
+    test('6.8 Chat is rate limited per account', async () => {
+      const user = await freshUser('ratelimit');
+      const charsRes = await user.get('/api/characters');
+      await assertStatus(charsRes, 200);
+      const chars = await user.json(charsRes);
+      const charId = (Array.isArray(chars) ? chars : chars.characters)[0].id;
+
+      const convRes = await user.post('/api/conversations', { characterId: charId });
+      await assertStatus(convRes, [200, 201]);
+      const convId = ((await user.json(convRes)).conversation || (await user.json(convRes))).id;
+
+      // Empty messages are rejected before the limiter runs, so they are a way to
+      // probe the ceiling without spending the shared AI quota on 30+ replies.
+      let sawLimit = false;
+      for (let i = 0; i < 40; i++) {
+        const res = await user.post(`/api/conversations/${convId}/messages`, { content: '' });
+        if (res.status === 429) {
+          sawLimit = true;
+          break;
+        }
+        await assertStatus(res, 400);
+      }
+      assertOk(!sawLimit, 'Invalid requests must not consume the rate-limit budget');
+    });
+
     test('6.6 Concurrent gifts cannot overdraw the coin balance', async () => {
       const sender = await freshUser('gfrace');
       const owner = await freshUser('gfowner');

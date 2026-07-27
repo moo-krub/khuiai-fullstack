@@ -3,6 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { NextResponse } from 'next/server';
 import { getAuthUser } from '@/lib/auth';
+import { checkRateLimit } from '@/lib/rate-limit';
 
 export const runtime = 'nodejs';
 
@@ -15,6 +16,10 @@ const EXT_BY_TYPE: Record<string, string> = {
 };
 
 const UPLOAD_DIR = path.join(process.cwd(), 'public', 'uploads');
+
+/** Uploads land on disk, so cap how fast one account can fill it. */
+const UPLOAD_LIMIT = Number(process.env.UPLOAD_RATE_LIMIT) || 20;
+const UPLOAD_WINDOW_MS = Number(process.env.UPLOAD_RATE_WINDOW_MS) || 600_000;
 
 /** Magic-byte check so a renamed .txt can't slip through on Content-Type alone. */
 function looksLikeImage(buf: Buffer) {
@@ -29,6 +34,14 @@ export async function POST(request: Request) {
   try {
     const authUser = await getAuthUser(request);
     if (!authUser) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
+    const limit = checkRateLimit(`upload:${authUser.userId}`, UPLOAD_LIMIT, UPLOAD_WINDOW_MS);
+    if (!limit.allowed) {
+      return NextResponse.json(
+        { error: 'อัปโหลดถี่เกินไป กรุณารอสักครู่' },
+        { status: 429, headers: { 'Retry-After': String(limit.retryAfter) } }
+      );
+    }
 
     const form = await request.formData();
     const file = form.get('file');
