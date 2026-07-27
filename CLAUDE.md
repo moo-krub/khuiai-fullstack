@@ -85,9 +85,30 @@ export async function POST(request: Request) {
 
 **AI provider** — ตอนนี้ชี้ไป **OKMD AI Playground** (`https://gen.ai.kku.ac.th/okmd/api/v1`)
 เป็น OpenAI-compatible ดูรายชื่อโมเดลด้วย `GET {BASE_URL}/models` (`model` เป็น **string ชื่อรุ่น** —
-เอกสาร OKMD ที่บอกว่าเป็น number ผิด) ทุก response แนบ `model_quota` บอกโควตารายวัน (200k tokens)
-**เลี่ยงโมเดลสาย reasoning** (`gemini-3.5-flash`, `claude-sonnet-5`) สำหรับแชทสั้น เพราะ token ไปลง
-`delta.reasoning` จนคำตอบจริงถูกตัดที่ `finish_reason: "length"` — ใช้ `gemini-2.5-flash-lite` แทน
+เอกสาร OKMD ที่บอกว่าเป็น number ผิด) ทุก response แนบ `model_quota`
+
+**โควตาเป็นรายวัน แยกตาม provider และแชร์กับการใช้งานบนเว็บ Playground ด้วย** ไม่ใช่ต่อ API key
+OpenAI 350k · Deepseek 1M · Gemini/Meta/Nova 200k · Claude 180k · xAI/Perplexity/Qwen/Mistral 100k
+
+โมเดลที่ใช้: **`gpt-5.4-mini`** — เลือกจากการวัดจริงด้วย prompt roleplay ไทยของแอป
+(3.1s, ~322 tokens/ข้อความ, โควตา 350k → **~1,080 ข้อความ/วัน**)
+
+ทางเลือกที่วัดแล้ว:
+| โมเดล | latency | tokens/msg | ข้อความ/วัน | หมายเหตุ |
+|---|---|---|---|---|
+| `gpt-5.4-mini` | 3.1s | 322 | ~1,080 | ที่ใช้อยู่ — สมดุลดีสุด |
+| `deepseek-v4-flash` | 10.8s | 391 | ~2,550 | ความจุสูงสุด ใช้เป็นตัวสำรองตอนโควตาหลักหมด |
+| `gemini-3.1-flash-lite` | 2.7s | 354 | ~565 | เร็วสุด คุณภาพไทยดีสุด แต่โควตาน้อย |
+
+**ห้ามใช้:**
+- `qwen3.6-flash` — เผา reasoning 4,950 chars ใช้ 1,809 tokens/ข้อความ (โควตา 100k = ~55 ข้อความ/วัน)
+  และหลุดภาษาจีนปนไทย
+- `nova-2-lite-v1` — ภาษาไทยพัง หลุดฮินดีปนมา
+- โมเดลสาย reasoning ทุกตัวสำหรับแชทสั้น (`gemini-3.5-flash`, `deepseek-v4-pro`, `claude-sonnet-5`)
+  token ไปลง `delta.reasoning` จนคำตอบจริงถูกตัดที่ `finish_reason: "length"`
+- `claude-sonnet-4.6` ตอบมาเป็น `**markdown**` ซึ่ง chat UI ไม่ render — ถ้าจะใช้ต้อง strip ก่อน
+
+เปลี่ยนโมเดลแก้แค่ `AI_MODEL` ใน `.env` ไม่ต้องแตะโค้ด
 
 **Prisma** — field ใน DB เป็น camelCase (`isPublic`, `chatCount`, `avatarUrl`, `createdAt`)
 แต่ API contract บางที่เป็น snake_case ตาม `PROJECT.md` — เช็คของจริงใน route ก่อนแก้
