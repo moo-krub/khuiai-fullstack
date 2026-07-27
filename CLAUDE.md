@@ -76,6 +76,19 @@ export async function POST(request: Request) {
 ปิดด้วย `data: [DONE]\n\n` มี 2 โหมด: OpenAI-compatible (`OPENAI_API_KEY`) และ Thai mock streamer
 ถ้าไม่มี key — อย่าเปลี่ยน wire format นี้ เพราะ tests ผูกกับมันตรงๆ
 
+ฝั่ง upstream (`streamOpenAIResponse`) มี 3 อย่างที่ต้องคงไว้:
+- `decoder.decode(value, { stream: true })` + buffer บรรทัดท้ายที่ยังไม่จบ — ถ้าไม่ทำ **ตัวอักษรไทยจะเพี้ยน**
+  เพราะ multi-byte ถูกตัดคาบเกี่ยว chunk และ SSE event เดียวอาจมาไม่ครบใน read เดียว
+- เช็ค `response.ok` แล้ว throw — provider ตอบ error เป็น JSON ไม่ใช่ stream ถ้าไม่ throw
+  ผู้ใช้จะเห็นข้อความว่างเปล่าแทนที่จะ fallback ไป mock
+- ไม่ทุกเจ้าที่ส่ง `data: [DONE]` (OKMD ไม่ส่ง) — ต้องยิง `[DONE]` เองตอน stream ปิด
+
+**AI provider** — ตอนนี้ชี้ไป **OKMD AI Playground** (`https://gen.ai.kku.ac.th/okmd/api/v1`)
+เป็น OpenAI-compatible ดูรายชื่อโมเดลด้วย `GET {BASE_URL}/models` (`model` เป็น **string ชื่อรุ่น** —
+เอกสาร OKMD ที่บอกว่าเป็น number ผิด) ทุก response แนบ `model_quota` บอกโควตารายวัน (200k tokens)
+**เลี่ยงโมเดลสาย reasoning** (`gemini-3.5-flash`, `claude-sonnet-5`) สำหรับแชทสั้น เพราะ token ไปลง
+`delta.reasoning` จนคำตอบจริงถูกตัดที่ `finish_reason: "length"` — ใช้ `gemini-2.5-flash-lite` แทน
+
 **Prisma** — field ใน DB เป็น camelCase (`isPublic`, `chatCount`, `avatarUrl`, `createdAt`)
 แต่ API contract บางที่เป็น snake_case ตาม `PROJECT.md` — เช็คของจริงใน route ก่อนแก้
 

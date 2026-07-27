@@ -56,6 +56,7 @@ async function streamOpenAIResponse(
   const apiKey = process.env.OPENAI_API_KEY;
   const baseUrl = process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1';
   const model = process.env.AI_MODEL || 'gpt-4o-mini';
+  const maxTokens = Number(process.env.AI_MAX_TOKENS) || 800;
 
   const systemPrompt = `คุณคือ ${character.name} ${character.personality}. ${character.background}. พูดภาษาไทยเป็นธรรมชาติ ห้ามพูดว่าตัวเองเป็น AI`;
 
@@ -65,6 +66,7 @@ async function streamOpenAIResponse(
     body: JSON.stringify({
       model,
       stream: true,
+      max_tokens: maxTokens,
       messages: [
         { role: 'system', content: systemPrompt },
         ...messages.slice(-10).map(m => ({ role: m.role.toLowerCase() === 'user' ? 'user' : 'assistant', content: m.content })),
@@ -73,17 +75,31 @@ async function streamOpenAIResponse(
     }),
   });
 
+  // Upstream errors (bad key, unknown model, quota) return JSON, not a stream.
+  // Throw so the caller can fall back to the Thai mock streamer.
+  if (!response.ok || !response.body) {
+    throw new Error(`AI upstream ${response.status}`);
+  }
+
   let fullContent = '';
-  const reader = response.body!.getReader();
+  const reader = response.body.getReader();
   const decoder = new TextDecoder();
+  // SSE events can be split across reads, and Thai characters are multi-byte —
+  // buffer both the bytes (stream: true) and the partial trailing line.
+  let buffer = '';
 
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
-    const chunk = decoder.decode(value);
-    const lines = chunk.split('\n').filter(l => l.startsWith('data: '));
-    for (const line of lines) {
-      const data = line.slice(6);
+    buffer += decoder.decode(value, { stream: true });
+
+    const lines = buffer.split('\n');
+    buffer = lines.pop() ?? '';
+
+    for (const raw of lines) {
+      const line = raw.trim();
+      if (!line.startsWith('data:')) continue;
+      const data = line.slice(5).trim();
       if (data === '[DONE]') {
         controller.enqueue(new TextEncoder().encode('data: [DONE]\n\n'));
         return fullContent;
@@ -98,6 +114,8 @@ async function streamOpenAIResponse(
       } catch {}
     }
   }
+
+  // Some providers (e.g. OKMD) close the stream without a [DONE] sentinel.
   controller.enqueue(new TextEncoder().encode('data: [DONE]\n\n'));
   return fullContent;
 }
