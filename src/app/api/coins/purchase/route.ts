@@ -2,13 +2,18 @@ import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { getAuthUser } from '@/lib/auth';
 
-const COIN_PACKAGES: Record<string, { coins: number; bonus: number; priceThb: number }> = {
-  '1': { coins: 100, bonus: 0, priceThb: 29 },
-  '2': { coins: 300, bonus: 30, priceThb: 79 },
-  '3': { coins: 500, bonus: 70, priceThb: 119 },
-  '4': { coins: 1000, bonus: 200, priceThb: 199 },
-  '5': { coins: 3000, bonus: 700, priceThb: 499 },
-  '6': { coins: 10000, bonus: 3000, priceThb: 1499 },
+/**
+ * Packages live in the CoinPackage table and are addressed by cuid — that is what
+ * `GET /api/coins/packages` advertises and what the shop page sends. The positional
+ * '1'..'6' ids are kept as a fallback for older clients only.
+ */
+const LEGACY_PACKAGE_ORDER: Record<string, number> = {
+  '1': 0,
+  '2': 1,
+  '3': 2,
+  '4': 3,
+  '5': 4,
+  '6': 5,
 };
 
 export async function POST(request: Request) {
@@ -16,17 +21,44 @@ export async function POST(request: Request) {
     const authUser = await getAuthUser(request);
     if (!authUser) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-    const { packageId } = await request.json();
-    const pkg = COIN_PACKAGES[packageId];
+    const body = await request.json();
+    const packageId = body.packageId ?? body.package_id;
+    if (typeof packageId !== 'string' || !packageId) {
+      return NextResponse.json({ error: 'packageId is required' }, { status: 400 });
+    }
+
+    let pkg = await db.coinPackage.findFirst({
+      where: { id: packageId, isActive: true },
+      select: { id: true, coins: true, bonus: true },
+    });
+
+    if (!pkg && Object.prototype.hasOwnProperty.call(LEGACY_PACKAGE_ORDER, packageId)) {
+      const [legacyMatch] = await db.coinPackage.findMany({
+        where: { isActive: true },
+        orderBy: { sortOrder: 'asc' },
+        skip: LEGACY_PACKAGE_ORDER[packageId],
+        take: 1,
+        select: { id: true, coins: true, bonus: true },
+      });
+      pkg = legacyMatch ?? null;
+    }
+
     if (!pkg) return NextResponse.json({ error: 'Invalid package ID' }, { status: 400 });
 
     const totalCoins = pkg.coins + pkg.bonus;
     const [user] = await db.$transaction([
       db.user.update({ where: { id: authUser.userId }, data: { coins: { increment: totalCoins } } }),
-      db.coinTransaction.create({ data: { userId: authUser.userId, amount: totalCoins, type: 'PURCHASE', description: `ซื้อ ${pkg.coins} + ${pkg.bonus} bonus coins` } }),
+      db.coinTransaction.create({
+        data: {
+          userId: authUser.userId,
+          amount: totalCoins,
+          type: 'PURCHASE',
+          description: `ซื้อ ${pkg.coins} + ${pkg.bonus} bonus coins`,
+        },
+      }),
     ]);
 
-    return NextResponse.json({ success: true, newBalance: user.coins });
+    return NextResponse.json({ success: true, newBalance: user.coins, coinsAdded: totalCoins });
   } catch {
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }

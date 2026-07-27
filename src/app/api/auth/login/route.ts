@@ -2,10 +2,15 @@ import { NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { db } from '@/lib/db';
 import { signToken } from '@/lib/auth';
+import { formatUser } from '@/lib/user-identity';
 
 export async function POST(request: Request) {
   try {
-    const { email, password } = await request.json();
+    const body = await request.json();
+    const password = body.password;
+    // Registration stores emails lowercased, so match that here or a user who
+    // capitalises anything while typing cannot log in.
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
     if (!email || !password) {
       return NextResponse.json({ error: 'Email and password are required' }, { status: 400 });
     }
@@ -22,7 +27,7 @@ export async function POST(request: Request) {
 
     const token = await signToken({ userId: user.id, email: user.email });
     const { passwordHash: _, ...safeUser } = user;
-    return NextResponse.json({ user: safeUser, token });
+    return NextResponse.json({ user: formatUser(safeUser), token });
   } catch (error) {
     console.error('Login error:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });

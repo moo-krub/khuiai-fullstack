@@ -27,8 +27,13 @@ export async function POST(request: Request) {
     const authUser = await getAuthUser(request);
     if (!authUser) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-    const { name, tagline, personality, background, greeting, avatarUrl, isPublic, tags, badges, isExclusive } =
-      await request.json();
+    const body = await request.json();
+    const { name, tagline, personality, background, greeting, tags, badges, isExclusive } = body;
+    // Clients send snake_case for these two (matching avatar_url / package_id
+    // elsewhere in the API). Reading only the camelCase form silently published
+    // characters their creator had asked to keep private.
+    const avatarUrl = body.avatarUrl ?? body.avatar_url;
+    const isPublic = body.isPublic ?? body.is_public;
     if (!name || !personality) {
       return NextResponse.json({ error: 'Name and personality are required' }, { status: 400 });
     }

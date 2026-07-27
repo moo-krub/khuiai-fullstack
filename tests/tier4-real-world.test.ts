@@ -15,6 +15,26 @@ import { describe, test, assertOk, assertEquals, assertStatus } from './helpers/
 const clientUserA = new TestClient();
 const clientUserB = new TestClient();
 
+/**
+ * New accounts start with 100 coins, so a journey that gifts more than that has
+ * to buy coins first — exactly as a real user would. Returns the new balance.
+ */
+async function topUpCoins(client: TestClient, minimumCoins: number): Promise<number> {
+  const pkgRes = await client.get('/api/coins/packages');
+  await assertStatus(pkgRes, 200);
+  const pkgData = await client.json(pkgRes);
+  const packages: any[] = Array.isArray(pkgData) ? pkgData : pkgData.packages || [];
+
+  const affordable = packages.find(p => (p.coins || 0) + (p.bonus || 0) >= minimumCoins);
+  assertOk(affordable, `Coin shop must offer a package worth at least ${minimumCoins} coins`);
+
+  const buyRes = await client.post('/api/coins/purchase', { packageId: affordable.id });
+  await assertStatus(buyRes, [200, 201]);
+  const buyData = await client.json(buyRes);
+  assertOk(typeof buyData.newBalance === 'number', 'Purchase must report the new balance');
+  return buyData.newBalance;
+}
+
 // Shared state for Tier 4 real-world user journeys
 let j1Email = `j1_newuser_${Date.now()}@example.com`;
 let j1Password = 'Password123!';
@@ -27,6 +47,7 @@ let j2Password = 'Password123!';
 let j2Token = '';
 let j2CharacterId = '';
 let j2CharacterName = `Creator Character ${Date.now()}`;
+let j2PackageId = '';
 
 let j3Email = `j3_dailyuser_${Date.now()}@example.com`;
 let j3Password = 'Password123!';
@@ -176,6 +197,8 @@ export function registerTier4Tests() {
 
     test('2.4 Send Gifts to Custom Character', async () => {
       assertOk(j2CharacterId, 'Character ID must exist');
+      const balance = await topUpCoins(clientUserA, 250);
+      assertOk(balance >= 250, 'Balance must cover the gift after topping up');
       const res = await clientUserA.post(`/api/characters/${j2CharacterId}/gift`, {
         gift_type: 'gold_star',
         amount: 250,
@@ -199,16 +222,21 @@ export function registerTier4Tests() {
       const data = await clientUserA.json(res);
       const packages = Array.isArray(data) ? data : (data.packages || []);
       assertOk(Array.isArray(packages), 'Coin packages must return array');
+      assertOk(packages.length > 0, 'Coin shop must offer at least one package');
+      j2PackageId = packages[0].id;
+      assertOk(j2PackageId, 'Listed package must expose an id clients can purchase with');
     });
 
     test('2.7 Purchase Coin Package Simulation', async () => {
+      // Buy the package id the shop just advertised — a client has no other id to use.
       const res = await clientUserA.post('/api/coins/purchase', {
-        package_id: 'pkg_pro',
-        packageId: 'pkg_pro',
+        package_id: j2PackageId,
+        packageId: j2PackageId,
       });
       await assertStatus(res, [200, 201]);
       const data = await clientUserA.json(res);
       assertOk(data.success !== false, 'Purchase simulation must succeed');
+      assertOk(typeof data.newBalance === 'number', 'Purchase must report the new coin balance');
     });
   });
 
@@ -368,6 +396,8 @@ export function registerTier4Tests() {
 
     test('4.4 User B Sends Gift to User A Character', async () => {
       assertOk(j4CharacterId, 'User A character ID must exist');
+      const balance = await topUpCoins(clientUserB, 500);
+      assertOk(balance >= 500, 'Balance must cover the gift after topping up');
       const res = await clientUserB.post(`/api/characters/${j4CharacterId}/gift`, {
         gift_type: 'diamond_crown',
         amount: 500,

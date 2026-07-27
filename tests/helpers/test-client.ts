@@ -79,13 +79,29 @@ export class TestClient {
     return this.request(path, { method: 'DELETE', headers });
   }
 
+  /**
+   * A Response body can only be read once, but tests legitimately inspect the
+   * same response more than once (e.g. probing for both an array and a wrapper
+   * object). Cache the parsed payload per Response so repeat calls return it
+   * instead of throwing "Body has already been read".
+   */
+  private static readonly parsedBodies = new WeakMap<Response, Promise<unknown>>();
+
   public async json<T = any>(response: Response): Promise<T> {
-    const text = await response.text();
-    try {
-      return JSON.parse(text) as T;
-    } catch (err) {
-      throw new Error(`Failed to parse JSON response (Status ${response.status}): ${text.substring(0, 200)}`);
-    }
+    const cached = TestClient.parsedBodies.get(response);
+    if (cached) return cached as Promise<T>;
+
+    const parsed = (async () => {
+      const text = await response.text();
+      try {
+        return JSON.parse(text);
+      } catch {
+        throw new Error(`Failed to parse JSON response (Status ${response.status}): ${text.substring(0, 200)}`);
+      }
+    })();
+
+    TestClient.parsedBodies.set(response, parsed);
+    return parsed as Promise<T>;
   }
 
   /**
