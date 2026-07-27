@@ -11,8 +11,17 @@ export async function POST(request: Request) {
     const characterId = body.characterId || body.character_id;
     if (!characterId) return NextResponse.json({ error: 'characterId is required' }, { status: 400 });
 
-    const character = await db.character.findUnique({ where: { id: characterId } });
+    const character = await db.character.findUnique({
+      where: { id: characterId },
+      select: { id: true, name: true, isPublic: true, creatorId: true },
+    });
     if (!character) return NextResponse.json({ error: 'Character not found' }, { status: 404 });
+    // GET /api/characters/:id already refuses private characters to non-owners.
+    // Without the same check here, anyone holding the id could open a chat and
+    // read the creator's private personality back through the AI's replies.
+    if (!character.isPublic && character.creatorId !== authUser.userId) {
+      return NextResponse.json({ error: 'Private character access forbidden' }, { status: 403 });
+    }
 
     // Get or create conversation
     let conversation = await db.conversation.findFirst({

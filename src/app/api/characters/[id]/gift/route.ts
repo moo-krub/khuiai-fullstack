@@ -2,48 +2,63 @@ import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { getAuthUser } from '@/lib/auth';
 
+const DEFAULT_GIFT_AMOUNT = 10;
+const MAX_GIFT_AMOUNT = 1_000_000;
+
 export async function POST(request: Request, { params }: { params: { id: string } }) {
   try {
     const authUser = await getAuthUser(request);
     if (!authUser) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
     const body = await request.json();
-    const amount = body.giftAmount || body.amount || 10;
-    const giftType = body.giftType || body.type || 'rose';
+    const rawAmount = body.giftAmount ?? body.amount ?? DEFAULT_GIFT_AMOUNT;
+    const giftType = typeof (body.giftType ?? body.type) === 'string' ? (body.giftType ?? body.type) : 'rose';
 
-    const character = await db.character.findUnique({ where: { id: params.id } });
+    // A negative amount used to pass the balance check below and then turn the
+    // `decrement` into a credit, minting coins for free. Anything that is not a
+    // positive whole number in range is rejected outright.
+    if (typeof rawAmount !== 'number' || !Number.isInteger(rawAmount) || rawAmount < 1 || rawAmount > MAX_GIFT_AMOUNT) {
+      return NextResponse.json(
+        { error: `Gift amount must be a whole number between 1 and ${MAX_GIFT_AMOUNT}` },
+        { status: 400 }
+      );
+    }
+    const amount = rawAmount;
+
+    const character = await db.character.findUnique({
+      where: { id: params.id },
+      select: { id: true, name: true, isPublic: true, creatorId: true },
+    });
     if (!character) return NextResponse.json({ error: 'Character not found' }, { status: 404 });
-
-    const user = await db.user.findUnique({ where: { id: authUser.userId } });
-    if (!user) return NextResponse.json({ error: 'User not found' }, { status: 404 });
-
-    if (user.coins < amount) {
-      return NextResponse.json({ error: 'Insufficient coins balance' }, { status: 400 });
+    if (!character.isPublic && character.creatorId !== authUser.userId) {
+      return NextResponse.json({ error: 'Private character access forbidden' }, { status: 403 });
     }
 
-    // Deduct coins & record gift
-    const [gift] = await db.$transaction([
-      db.gift.create({
-        data: {
-          senderId: user.id,
-          characterId: character.id,
-          amount,
-          giftType,
-        },
-      }),
-      db.user.update({
-        where: { id: user.id },
+    const gift = await db.$transaction(async tx => {
+      // Deduct conditionally so two concurrent gifts cannot both pass a balance
+      // check and overdraw the account.
+      const debited = await tx.user.updateMany({
+        where: { id: authUser.userId, coins: { gte: amount } },
         data: { coins: { decrement: amount } },
-      }),
-      db.coinTransaction.create({
+      });
+      if (debited.count === 0) return null;
+
+      await tx.coinTransaction.create({
         data: {
-          userId: user.id,
+          userId: authUser.userId,
           amount: -amount,
           type: 'SPENT',
           description: `ส่งของขวัญ ${giftType} ให้ ${character.name}`,
         },
-      }),
-    ]);
+      });
+      return tx.gift.create({
+        data: { senderId: authUser.userId, characterId: character.id, amount, giftType },
+      });
+    });
+
+    if (!gift) {
+      return NextResponse.json({ error: 'Insufficient coins balance' }, { status: 400 });
+    }
 
     return NextResponse.json({ success: true, gift }, { status: 201 });
   } catch (error) {

@@ -1,6 +1,20 @@
 import { createHmac, randomBytes } from 'crypto';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'khuiai-secret-jwt-key-2026';
+/**
+ * The development fallback is a literal in this repository, so anyone could forge
+ * a token for any account if it were ever used in production. Refuse to start
+ * signing with it there instead of failing silently.
+ */
+const DEV_JWT_SECRET = 'khuiai-secret-jwt-key-2026';
+
+function resolveSecret(): string {
+  const configured = process.env.JWT_SECRET;
+  if (configured) return configured;
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('JWT_SECRET must be set in production — refusing to use the development fallback');
+  }
+  return DEV_JWT_SECRET;
+}
 
 function base64urlEncode(str: string): string {
   return Buffer.from(str)
@@ -32,7 +46,7 @@ export async function signToken(payload: { userId: string; email: string }): Pro
       exp: Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 7, // 7 days
     })
   );
-  const signature = createHmac('sha256', JWT_SECRET)
+  const signature = createHmac('sha256', resolveSecret())
     .update(`${header}.${claims}`)
     .digest('base64url');
   return `${header}.${claims}.${signature}`;
@@ -43,7 +57,7 @@ export async function verifyToken(token: string): Promise<JWTPayload> {
   if (parts.length !== 3) throw new Error('Invalid token format');
 
   const [header, claims, signature] = parts;
-  const expectedSig = createHmac('sha256', JWT_SECRET)
+  const expectedSig = createHmac('sha256', resolveSecret())
     .update(`${header}.${claims}`)
     .digest('base64url');
 

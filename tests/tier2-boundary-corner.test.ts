@@ -236,4 +236,130 @@ export function registerTier2Tests() {
       await assertStatus(res, [401, 403, 404]);
     });
   });
+
+  // ==========================================
+  // 6. ECONOMY INTEGRITY & CONCURRENCY
+  // Regression cover for defects found by probing the running server: a negative
+  // gift amount minted coins, private characters were reachable through the
+  // conversations endpoint, and concurrent requests collected rewards repeatedly.
+  // ==========================================
+  describe('Tier 2 - Economy Integrity & Concurrency', () => {
+    /** Fresh account so balances are predictable (registration grants 100 coins). */
+    async function freshUser(tag: string) {
+      const client = new TestClient();
+      const res = await client.post('/api/auth/register', {
+        name: `Integrity ${tag}`,
+        email: `integrity_${tag}_${Date.now()}_${Math.floor(Math.random() * 1e9)}@example.com`,
+        password: 'Password123!',
+      });
+      await assertStatus(res, [200, 201]);
+      const data = await client.json(res);
+      client.setToken(data.token);
+      return client;
+    }
+
+    async function balanceOf(client: TestClient): Promise<number> {
+      const res = await client.get('/api/users/me');
+      await assertStatus(res, 200);
+      const data = await client.json(res);
+      return (data.user || data).coins;
+    }
+
+    async function publicCharacterOf(client: TestClient): Promise<string> {
+      const res = await client.post('/api/characters', {
+        name: `Integrity Char ${Date.now()}_${Math.floor(Math.random() * 1e9)}`,
+        personality: 'friendly',
+      });
+      await assertStatus(res, [200, 201]);
+      const data = await client.json(res);
+      return (data.character || data).id;
+    }
+
+    test('6.1 Negative gift amount is rejected and cannot mint coins', async () => {
+      const sender = await freshUser('neg');
+      const owner = await freshUser('negowner');
+      const charId = await publicCharacterOf(owner);
+      const before = await balanceOf(sender);
+
+      const res = await sender.post(`/api/characters/${charId}/gift`, { amount: -100000 });
+      await assertStatus(res, 400);
+      assertEquals(await balanceOf(sender), before);
+    });
+
+    test('6.2 Non-integer and out-of-range gift amounts are rejected', async () => {
+      const sender = await freshUser('frac');
+      const owner = await freshUser('fracowner');
+      const charId = await publicCharacterOf(owner);
+      const before = await balanceOf(sender);
+
+      for (const amount of [0, 0.5, '50', Number.MAX_SAFE_INTEGER]) {
+        const res = await sender.post(`/api/characters/${charId}/gift`, { amount });
+        await assertStatus(res, 400);
+      }
+      assertEquals(await balanceOf(sender), before);
+    });
+
+    test('6.3 Private character cannot be opened as a conversation by a stranger', async () => {
+      const owner = await freshUser('privowner');
+      const stranger = await freshUser('privstranger');
+
+      const charRes = await owner.post('/api/characters', {
+        name: `Integrity Private ${Date.now()}`,
+        personality: 'ความลับ',
+        is_public: false,
+      });
+      await assertStatus(charRes, [200, 201]);
+      const character = (await owner.json(charRes)).character;
+      assertEquals(character.isPublic, false);
+
+      await assertStatus(await stranger.get(`/api/characters/${character.id}`), [403, 404]);
+      await assertStatus(await stranger.post('/api/conversations', { characterId: character.id }), [403, 404]);
+      // The owner must still be able to chat with their own private character.
+      await assertStatus(await owner.post('/api/conversations', { characterId: character.id }), [200, 201]);
+    });
+
+    test('6.4 Concurrent check-ins award the daily bonus exactly once', async () => {
+      const user = await freshUser('cirace');
+      const before = await balanceOf(user);
+
+      const statuses = await Promise.all(
+        Array.from({ length: 6 }, () => user.post('/api/checkin').then(r => r.status))
+      );
+      assertEquals(statuses.filter(s => s === 200 || s === 201).length, 1);
+      assertEquals(await balanceOf(user), before + 10);
+    });
+
+    test('6.5 Concurrent mission completions award the reward exactly once', async () => {
+      const user = await freshUser('msrace');
+      const listRes = await user.get('/api/missions');
+      await assertStatus(listRes, 200);
+      const listData = await user.json(listRes);
+      const missions: any[] = Array.isArray(listData) ? listData : listData.missions || [];
+      assertOk(missions.length > 0, 'At least one mission must be available');
+
+      const mission = missions[0];
+      const before = await balanceOf(user);
+      const statuses = await Promise.all(
+        Array.from({ length: 6 }, () => user.post(`/api/missions/${mission.id}/complete`).then(r => r.status))
+      );
+      assertEquals(statuses.filter(s => s === 200 || s === 201).length, 1);
+      assertEquals(await balanceOf(user), before + mission.rewardCoins);
+    });
+
+    test('6.6 Concurrent gifts cannot overdraw the coin balance', async () => {
+      const sender = await freshUser('gfrace');
+      const owner = await freshUser('gfowner');
+      const charId = await publicCharacterOf(owner);
+      const before = await balanceOf(sender);
+
+      // Spend the entire balance six times over at once; only one may settle.
+      const statuses = await Promise.all(
+        Array.from({ length: 6 }, () =>
+          sender.post(`/api/characters/${charId}/gift`, { amount: before }).then(r => r.status)
+        )
+      );
+      assertEquals(statuses.filter(s => s === 200 || s === 201).length, 1);
+      assertEquals(await balanceOf(sender), 0);
+    });
+  });
 }

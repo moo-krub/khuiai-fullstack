@@ -54,20 +54,32 @@ export async function POST(request: Request) {
     const newStreak = isConsecutive ? user.streakCount + 1 : 1;
     const coinsEarned = getStreakCoins(newStreak);
 
-    const [updatedUser] = await db.$transaction([
-      db.user.update({
-        where: { id: authUser.userId },
+    const totalCoins = await db.$transaction(async tx => {
+      // Compare-and-swap on the value we just read: concurrent check-ins carry the
+      // same original lastCheckin, so only the first one matches and the rest award
+      // nothing. Without this, spamming the endpoint paid out once per request.
+      const claimed = await tx.user.updateMany({
+        where: { id: authUser.userId, lastCheckin: user.lastCheckin },
         data: { streakCount: newStreak, lastCheckin: new Date(), coins: { increment: coinsEarned } },
-      }),
-      db.checkin.create({
-        data: { userId: authUser.userId, coinsEarned, streakDay: newStreak },
-      }),
-      db.coinTransaction.create({
-        data: { userId: authUser.userId, amount: coinsEarned, type: 'EARNED', description: `เช็คอินวันที่ ${newStreak}` },
-      }),
-    ]);
+      });
+      if (claimed.count === 0) return null;
 
-    return NextResponse.json({ success: true, coinsEarned, streakDay: newStreak, totalCoins: updatedUser.coins });
+      await tx.checkin.create({
+        data: { userId: authUser.userId, coinsEarned, streakDay: newStreak },
+      });
+      await tx.coinTransaction.create({
+        data: { userId: authUser.userId, amount: coinsEarned, type: 'EARNED', description: `เช็คอินวันที่ ${newStreak}` },
+      });
+
+      const fresh = await tx.user.findUnique({ where: { id: authUser.userId }, select: { coins: true } });
+      return fresh?.coins ?? null;
+    });
+
+    if (totalCoins === null) {
+      return NextResponse.json({ error: 'Already checked in today', checkedInToday: true }, { status: 409 });
+    }
+
+    return NextResponse.json({ success: true, coinsEarned, streakDay: newStreak, totalCoins });
   } catch {
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
