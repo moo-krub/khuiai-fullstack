@@ -1,0 +1,176 @@
+/**
+ * Opaque-box HTTP test client for E2E testing of Khui AI API endpoints.
+ * Utilizes native Node fetch (Node 18+) for HTTP operations.
+ */
+
+export interface SSEChunkResult {
+  fullText: string;
+  chunks: string[];
+  isDone: boolean;
+  events: Array<{ event?: string; data: string }>;
+}
+
+export class TestClient {
+  private baseUrl: string;
+  private token: string | null = null;
+
+  constructor(baseUrl?: string) {
+    this.baseUrl = baseUrl || process.env.TEST_BASE_URL || 'http://localhost:3000';
+  }
+
+  public setToken(token: string | null): void {
+    this.token = token;
+  }
+
+  public getToken(): string | null {
+    return this.token;
+  }
+
+  public getBaseUrl(): string {
+    return this.baseUrl;
+  }
+
+  public async request(path: string, options: RequestInit = {}): Promise<Response> {
+    const url = path.startsWith('http://') || path.startsWith('https://')
+      ? path
+      : `${this.baseUrl}${path.startsWith('/') ? '' : '/'}${path}`;
+
+    const headers = new Headers(options.headers || {});
+
+    if (this.token && !headers.has('Authorization')) {
+      headers.set('Authorization', `Bearer ${this.token}`);
+    }
+
+    let body = options.body;
+    if (
+      body !== undefined &&
+      typeof body === 'object' &&
+      !(body instanceof FormData) &&
+      !(body instanceof ArrayBuffer) &&
+      !(body instanceof URLSearchParams) &&
+      !(body instanceof ReadableStream)
+    ) {
+      if (!headers.has('Content-Type')) {
+        headers.set('Content-Type', 'application/json');
+      }
+      body = JSON.stringify(body);
+    }
+
+    return fetch(url, {
+      ...options,
+      headers,
+      body,
+    });
+  }
+
+  public async get(path: string, headers?: Record<string, string>): Promise<Response> {
+    return this.request(path, { method: 'GET', headers });
+  }
+
+  public async post(path: string, body?: any, headers?: Record<string, string>): Promise<Response> {
+    return this.request(path, { method: 'POST', body, headers });
+  }
+
+  public async put(path: string, body?: any, headers?: Record<string, string>): Promise<Response> {
+    return this.request(path, { method: 'PUT', body, headers });
+  }
+
+  public async delete(path: string, headers?: Record<string, string>): Promise<Response> {
+    return this.request(path, { method: 'DELETE', headers });
+  }
+
+  public async json<T = any>(response: Response): Promise<T> {
+    const text = await response.text();
+    try {
+      return JSON.parse(text) as T;
+    } catch (err) {
+      throw new Error(`Failed to parse JSON response (Status ${response.status}): ${text.substring(0, 200)}`);
+    }
+  }
+
+  /**
+   * Reads and parses a Server-Sent Events (SSE) stream from a response.
+   */
+  public static async readSSEStream(
+    response: Response,
+    onChunk?: (chunk: string) => void
+  ): Promise<SSEChunkResult> {
+    if (!response.body) {
+      throw new Error('Response body is null. Cannot read SSE stream.');
+    }
+
+    const chunks: string[] = [];
+    const events: Array<{ event?: string; data: string }> = [];
+    let fullText = '';
+    let isDone = false;
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+
+      let currentEvent: string | undefined = undefined;
+
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+
+        if (trimmed.startsWith('event:')) {
+          currentEvent = trimmed.substring(6).trim();
+        } else if (trimmed.startsWith('data:')) {
+          const dataStr = trimmed.substring(5).trim();
+          if (dataStr === '[DONE]') {
+            isDone = true;
+            events.push({ event: currentEvent, data: '[DONE]' });
+            break;
+          }
+
+          let chunkText = dataStr;
+          try {
+            const parsed = JSON.parse(dataStr);
+            if (typeof parsed === 'object' && parsed !== null) {
+              chunkText = parsed.content || parsed.text || parsed.delta || dataStr;
+            }
+          } catch {
+            // Keep raw data string if not JSON
+          }
+
+          chunks.push(chunkText);
+          fullText += chunkText;
+          events.push({ event: currentEvent, data: dataStr });
+
+          if (onChunk) {
+            onChunk(chunkText);
+          }
+        }
+      }
+    }
+
+    if (buffer.trim()) {
+      const trimmed = buffer.trim();
+      if (trimmed.startsWith('data:')) {
+        const dataStr = trimmed.substring(5).trim();
+        if (dataStr === '[DONE]') {
+          isDone = true;
+        } else {
+          chunks.push(dataStr);
+          fullText += dataStr;
+        }
+      }
+    }
+
+    return {
+      fullText,
+      chunks,
+      isDone,
+      events,
+    };
+  }
+}

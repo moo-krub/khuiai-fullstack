@@ -1,0 +1,58 @@
+import { NextResponse } from 'next/server';
+import { db } from '@/lib/db';
+import { getAuthUser } from '@/lib/auth';
+
+export async function GET(request: Request) {
+  try {
+    const { searchParams } = new URL(request.url);
+    const search = searchParams.get('search') || '';
+
+    const characters = await db.character.findMany({
+      where: {
+        isPublic: true,
+        ...(search && { name: { contains: search } }),
+      },
+      orderBy: { chatCount: 'desc' },
+      take: 50,
+      select: { id: true, name: true, tagline: true, personality: true, background: true, greeting: true, avatarUrl: true, creatorId: true, isPublic: true, chatCount: true, isExclusive: true, badges: true, tags: true, createdAt: true },
+    });
+    return NextResponse.json(characters);
+  } catch {
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+  }
+}
+
+export async function POST(request: Request) {
+  try {
+    const authUser = await getAuthUser(request);
+    if (!authUser) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
+    const { name, tagline, personality, background, greeting, avatarUrl, isPublic, tags, badges, isExclusive } =
+      await request.json();
+    if (!name || !personality) {
+      return NextResponse.json({ error: 'Name and personality are required' }, { status: 400 });
+    }
+    if (personality.length > 1000) {
+      return NextResponse.json({ error: 'Personality too long (max 1000 chars)' }, { status: 400 });
+    }
+
+    const character = await db.character.create({
+      data: {
+        name,
+        tagline: tagline || null,
+        personality,
+        background: background || '',
+        greeting: greeting || `สวัสดีครับ/ค่ะ! ฉันคือ${name} ยินดีที่ได้รู้จักนะ`,
+        avatarUrl: avatarUrl || null,
+        creatorId: authUser.userId,
+        isPublic: isPublic !== false,
+        tags: tags || null,
+        badges: badges || null,
+        isExclusive: isExclusive === true,
+      },
+    });
+    return NextResponse.json({ character }, { status: 201 });
+  } catch {
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+  }
+}

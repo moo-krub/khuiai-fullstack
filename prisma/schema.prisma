@@ -1,0 +1,316 @@
+// khuiai-fullstack/prisma/schema.prisma
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ==========================================
+// MODELS
+// ==========================================
+
+/// User account model managing profile, auth credentials, tier, and economy state
+model User {
+  id           String    @id @default(cuid())
+  username     String    @unique
+  email        String    @unique
+  passwordHash String    @map("password_hash")
+  avatarUrl    String?   @map("avatar_url")
+  /// Public display name shown above the @username on creator cards
+  displayName  String?   @map("display_name")
+  tier         String    @default("ROOKIE") // ROOKIE, PRO, MASTER, LEGEND, EPIC, MYTHIC
+  /// Cached creator-leaderboard counters (see prisma/seed-creators.ts)
+  followerCount        Int @default(0) @map("follower_count")
+  characterCount       Int @default(0) @map("character_count")
+  messageCount         Int @default(0) @map("message_count")
+  chatCount            Int @default(0) @map("chat_count")
+  universeMessageCount Int @default(0) @map("universe_message_count")
+  universeChatCount    Int @default(0) @map("universe_chat_count")
+  /// Followers gained in the last seven days — powers the "มาแรงสัปดาห์นี้" tab
+  weeklyFollowerGain   Int @default(0) @map("weekly_follower_gain")
+  coins        Int       @default(100)
+  streakCount  Int       @default(0) @map("streak_count")
+  lastCheckin  DateTime? @map("last_checkin")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  // Relationships
+  characters       Character[]       @relation("CreatedCharacters")
+  conversations    Conversation[]
+  checkins         Checkin[]
+  giftsSent        Gift[]            @relation("UserGiftsSent")
+  coinTransactions CoinTransaction[]
+  userMissions     UserMission[]
+
+  @@map("users")
+}
+
+/// Character model for AI persona (both user-created and system featured characters)
+model Character {
+  id          String   @id @default(cuid())
+  name        String
+  /// Short hook shown on cards in the explore page
+  tagline     String?
+  personality String
+  background  String
+  greeting    String?
+  avatarUrl   String?  @map("avatar_url")
+  creatorId   String?  @map("creator_id")
+  isPublic    Boolean  @default(true) @map("is_public")
+  chatCount   Int      @default(0) @map("chat_count")
+  /// Shown with the "Only on Khui AI" badge on cards
+  isExclusive Boolean  @default(false) @map("is_exclusive")
+  /// Comma-separated feature emojis rendered on the card (e.g. "☺️,🎹")
+  badges      String?
+  /// Comma-separated tag keys (e.g. "Female,NC,นอกใจ")
+  tags        String?
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  // Relationships
+  creator       User?          @relation("CreatedCharacters", fields: [creatorId], references: [id], onDelete: SetNull)
+  conversations Conversation[]
+  giftsReceived Gift[]         @relation("CharacterGiftsReceived")
+
+  @@index([creatorId])
+  @@index([isPublic])
+  @@map("characters")
+}
+
+/// Conversation container between a User and a Character
+model Conversation {
+  id          String   @id @default(cuid())
+  userId      String   @map("user_id")
+  characterId String   @map("character_id")
+  title       String?
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  // Relationships
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  character Character @relation(fields: [characterId], references: [id], onDelete: Cascade)
+  messages  Message[]
+
+  @@index([userId])
+  @@index([characterId])
+  @@index([userId, characterId])
+  @@map("conversations")
+}
+
+/// Chat message history inside a conversation
+model Message {
+  id             String   @id @default(cuid())
+  conversationId String   @map("conversation_id")
+  role           String   // USER, ASSISTANT, SYSTEM
+  content        String
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  // Relationships
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId])
+  @@index([createdAt])
+  @@map("messages")
+}
+
+/// Daily check-in activity log for tracking user streak and reward distribution
+model Checkin {
+  id          String   @id @default(cuid())
+  userId      String   @map("user_id")
+  checkedInAt DateTime @default(now()) @map("checked_in_at")
+  coinsEarned Int      @map("coins_earned")
+  streakDay   Int      @map("streak_day")
+
+  // Relationships
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([checkedInAt])
+  @@map("checkins")
+}
+
+/// Gift transaction sent by a user to support a character (used for Gift Leaderboard)
+model Gift {
+  id          String   @id @default(cuid())
+  senderId    String   @map("sender_id")
+  characterId String   @map("character_id")
+  amount      Int
+  giftType    String   @default("rose") @map("gift_type")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  // Relationships
+  sender    User      @relation("UserGiftsSent", fields: [senderId], references: [id], onDelete: Cascade)
+  character Character @relation("CharacterGiftsReceived", fields: [characterId], references: [id], onDelete: Cascade)
+
+  @@index([senderId])
+  @@index([characterId])
+  @@index([createdAt])
+  @@map("gifts")
+}
+
+/// Ledger tracking all coin adjustments (purchases, rewards, spent)
+model CoinTransaction {
+  id          String   @id @default(cuid())
+  userId      String   @map("user_id")
+  amount      Int
+  type        String   // PURCHASE, EARNED, SPENT
+  description String?
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  // Relationships
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([type])
+  @@index([createdAt])
+  @@map("coin_transactions")
+}
+
+/// Master table of available platform missions
+model Mission {
+  id          String   @id @default(cuid())
+  title       String
+  description String?
+  rewardCoins Int      @map("reward_coins")
+  category    String   @default("DAILY") // DAILY, ONBOARDING, STARTER, SPECIAL, CREATOR
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  // Relationships
+  userMissions UserMission[]
+
+  @@map("missions")
+}
+
+/// Junction table tracking user progress and completion status for missions
+model UserMission {
+  id          String    @id @default(cuid())
+  userId      String    @map("user_id")
+  missionId   String    @map("mission_id")
+  isCompleted Boolean   @default(false) @map("is_completed")
+  completedAt DateTime? @map("completed_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  // Relationships
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mission Mission @relation(fields: [missionId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, missionId])
+  @@index([userId])
+  @@index([missionId])
+  @@map("user_missions")
+}
+
+// ==========================================
+// SITE CONTENT (everything the UI renders is DB-driven)
+// ==========================================
+
+/// Promo banners for the explore hero carousel and the sidebar carousel
+model Banner {
+  id           String   @id @default(cuid())
+  placement    String   // HERO, SIDEBAR
+  title        String
+  description  String
+  href         String
+  gradientFrom String   @map("gradient_from")
+  gradientTo   String   @map("gradient_to")
+  imageUrl     String?  @map("image_url")
+  sortOrder    Int      @default(0) @map("sort_order")
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@index([placement, isActive])
+  @@map("banners")
+}
+
+/// Master tag catalog used by the creator picker and the explore filter chips
+model Tag {
+  id        String   @id @default(cuid())
+  key       String   @unique
+  label     String
+  group     String   // ประเภท, บทบาท, บุคลิก, แนวเรื่อง, ความสัมพันธ์
+  filterRow String?  @map("filter_row") // type | role -> shown as a filter chip row on the explore page
+  sortOrder Int      @default(0) @map("sort_order")
+
+  @@index([group])
+  @@index([filterRow])
+  @@map("tags")
+}
+
+/// Feature emojis a creator can pin on a character card
+model Badge {
+  id        String @id @default(cuid())
+  emoji     String @unique
+  label     String
+  sortOrder Int    @default(0) @map("sort_order")
+
+  @@map("badges")
+}
+
+/// A horizontal rail on the explore page and how it picks its characters
+model HomeSection {
+  id        String   @id @default(cuid())
+  key       String   @unique
+  emoji     String
+  title     String
+  /// FOR_YOU | EXCLUSIVE | POPULAR | NEWEST | TAG
+  source    String
+  tagKey    String?  @map("tag_key")
+  sortOrder Int      @default(0) @map("sort_order")
+  isActive  Boolean  @default(true) @map("is_active")
+
+  @@map("home_sections")
+}
+
+/// Coin bundles shown in the shop
+model CoinPackage {
+  id        String  @id @default(cuid())
+  coins     Int
+  priceThb  Int     @map("price_thb")
+  bonus     Int     @default(0)
+  label     String
+  sortOrder Int     @default(0) @map("sort_order")
+  isActive  Boolean @default(true) @map("is_active")
+
+  @@map("coin_packages")
+}
+
+/// Daily horoscope copy per zodiac sign
+model Horoscope {
+  id            String @id @default(cuid())
+  sign          String @unique
+  thaiName      String @map("thai_name")
+  title         String
+  description   String
+  luckyNumber   Int    @map("lucky_number")
+  luckyColor    String @map("lucky_color")
+  compatibility String
+  advice        String
+
+  @@map("horoscopes")
+}
+
+/// A shared world (จักรวาล) that groups several characters into one setting
+model Universe {
+  id             String   @id @default(cuid())
+  name           String
+  /// Short hook shown under the name on cards
+  tagline        String?
+  description    String
+  imageUrl       String?  @map("image_url")
+  creatorId      String?  @map("creator_id")
+  /// How many characters live in this world
+  characterCount Int      @default(0) @map("character_count")
+  chatCount      Int      @default(0) @map("chat_count")
+  /// Comma-separated tag keys (e.g. "แฟนตาซี,ดันเจี้ยน")
+  tags           String?
+  isPublic       Boolean  @default(true) @map("is_public")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  @@index([isPublic])
+  @@map("universes")
+}

@@ -1,0 +1,114 @@
+'use client';
+import { createContext, useContext, useEffect, useState, ReactNode } from 'react';
+
+interface User {
+  id: string;
+  username: string;
+  email: string;
+  avatarUrl?: string | null;
+  tier: string;
+  coins: number;
+  streakCount: number;
+}
+
+interface AuthContextType {
+  user: User | null;
+  token: string | null;
+  isLoading: boolean;
+  login: (email: string, password: string) => Promise<{ success: boolean; error?: string }>;
+  register: (username: string, email: string, password: string) => Promise<{ success: boolean; error?: string }>;
+  logout: () => void;
+  refreshUser: () => Promise<void>;
+}
+
+const AuthContext = createContext<AuthContextType | null>(null);
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [user, setUser] = useState<User | null>(null);
+  const [token, setToken] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+
+  useEffect(() => {
+    const storedToken = localStorage.getItem('khuiai_token');
+    if (storedToken) {
+      setToken(storedToken);
+      fetchMe(storedToken).finally(() => setIsLoading(false));
+    } else {
+      setIsLoading(false);
+    }
+  }, []);
+
+  async function fetchMe(t: string) {
+    try {
+      const res = await fetch('/api/auth/me', { headers: { Authorization: `Bearer ${t}` } });
+      if (res.ok) {
+        const data = await res.json();
+        setUser(data.user);
+      } else {
+        localStorage.removeItem('khuiai_token');
+        setToken(null);
+        setUser(null);
+      }
+    } catch {
+      setUser(null);
+    }
+  }
+
+  async function refreshUser() {
+    if (token) await fetchMe(token);
+  }
+
+  async function login(email: string, password: string) {
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      });
+      const data = await res.json();
+      if (!res.ok) return { success: false, error: data.error || 'Login failed' };
+      localStorage.setItem('khuiai_token', data.token);
+      setToken(data.token);
+      setUser(data.user);
+      return { success: true };
+    } catch {
+      return { success: false, error: 'Network error' };
+    }
+  }
+
+  async function register(username: string, email: string, password: string) {
+    try {
+      const res = await fetch('/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, email, password }),
+      });
+      const data = await res.json();
+      if (!res.ok) return { success: false, error: data.error || 'Registration failed' };
+      localStorage.setItem('khuiai_token', data.token);
+      setToken(data.token);
+      setUser(data.user);
+      return { success: true };
+    } catch {
+      return { success: false, error: 'Network error' };
+    }
+  }
+
+  function logout() {
+    localStorage.removeItem('khuiai_token');
+    setToken(null);
+    setUser(null);
+  }
+
+  return (
+    <AuthContext.Provider value={{ user, token, isLoading, login, register, logout, refreshUser }}>
+      {children}
+    </AuthContext.Provider>
+  );
+}
+
+export function useAuth() {
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error('useAuth must be used within AuthProvider');
+  return ctx;
+}

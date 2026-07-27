@@ -1,0 +1,92 @@
+# Khui AI — Thai AI Character Chat Platform
+
+Next.js 14 (App Router) + TypeScript + Prisma/SQLite. แพลตฟอร์มแชทกับ AI character ภาษาไทย
+มีระบบ economy (coins / check-in / missions / gifts) และ leaderboard
+
+> `PROJECT.md` = แผนเดิม (planning doc) — บางส่วน **ยังไม่ตรงกับโค้ดจริง** ดู "ผังจริง" ด้านล่างก่อนเสมอ
+
+## คำสั่งที่ใช้บ่อย
+
+```bash
+npm run dev            # dev server :3000
+npm run build          # production build
+npm test               # E2E suite (tsx tests/runner.ts) — ต้องมี dev server รันอยู่ก่อน
+npm run db:studio      # Prisma Studio
+npm run db:seed        # seed หลัก (ตามด้วย db:seed:site / :characters / :universes / :creators)
+```
+
+- Windows/PowerShell: ตั้ง env แบบ `$env:TEST_BASE_URL="http://localhost:3000"; npm test`
+- ไม่มี test framework ภายนอก — runner เขียนเองใน `tests/runner.ts`
+
+## ผังจริง (source of truth)
+
+```
+prisma/schema.prisma      16 models: User Character Conversation Message Checkin Gift
+                          CoinTransaction Mission UserMission Banner Tag Badge
+                          HomeSection CoinPackage Horoscope Universe
+prisma/seed*.ts           seed, seed-site, seed-characters, seed-universes, seed-creators
+src/lib/
+  db.ts                   Prisma singleton — import แบบ `import { db } from '@/lib/db'`
+  auth.ts                 JWT เขียนเอง (HMAC-SHA256 ผ่าน node:crypto) ไม่ได้ใช้ lib ภายนอก
+  auth-context.tsx        React Context ฝั่ง client
+  fonts.ts, use-site-content.ts
+src/app/api/              auth characters conversations checkin coins creators horoscope
+                          leaderboard missions rankings site universes upload users
+src/app/                  page.tsx (landing) chat creator discover horoscope leaderboard
+                          login profile register shop  ← flat ไม่มี [locale] segment
+src/components/           character-card, character-rail, sidebar, topbar, mobile-nav,
+                          theme-toggle, *-tab.tsx, creator/
+tests/                    runner.ts + tier1..tier4 + helpers/
+.agents/                  บันทึกงานของ agent รอบก่อน — อ่านได้ ไม่ใช่โค้ดที่รัน
+```
+
+**ต่างจาก `PROJECT.md` ตรงนี้ (อย่าไปหาไฟล์ที่ไม่มี):**
+- ไม่มี `src/lib/ai.ts` — ตรรกะ AI/SSE อยู่ใน `src/app/api/conversations/[id]/messages/route.ts`
+- ไม่มี `src/lib/i18n/` และไม่มี `[locale]/` — i18n ยังไม่ได้ทำจริง
+- มี feature เพิ่มที่ไม่อยู่ในแผน: `universes`, `creators`, `rankings`, `site`, `upload`
+
+## แพทเทิร์นที่ต้องทำตาม
+
+**API route** (`src/app/api/**/route.ts`) — ทุก handler ทำแบบนี้:
+```ts
+import { NextResponse } from 'next/server';
+import { db } from '@/lib/db';
+import { getAuthUser } from '@/lib/auth';
+
+export async function POST(request: Request) {
+  try {
+    const authUser = await getAuthUser(request);          // null = ไม่ได้ล็อกอิน
+    if (!authUser) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    // validate → 400 / not found → 404 / ไม่ใช่เจ้าของ → 403
+    return NextResponse.json({ ... }, { status: 201 });
+  } catch {
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+  }
+}
+```
+- `catch {}` แบบไม่รับ error โดยเจตนา แล้วคืน `{ error: 'Internal server error' }` 500 — ทำเหมือนกันหมด
+- ใส่ `select: {...}` ทุกครั้งที่ query — ห้ามคืน field ที่ไม่ได้เลือก (เช่น `passwordHash`)
+- ตรวจสิทธิ์เจ้าของด้วยการเทียบ `record.userId !== authUser.userId` → 403
+- ตอบเป็น object ห่อ (`{ character }`, `{ user }`) ยกเว้น list endpoint ที่คืน array ตรงๆ
+
+**Auth** — `Authorization: Bearer <token>` เท่านั้น, token อายุ 7 วัน, secret จาก `JWT_SECRET`
+(มี fallback hardcode ใน `src/lib/auth.ts` — **ต้องตั้ง env จริงก่อน deploy**)
+
+**SSE chat** — `POST /api/conversations/:id/messages` ส่ง `data: {"content":"..."}\n\n`
+ปิดด้วย `data: [DONE]\n\n` มี 2 โหมด: OpenAI-compatible (`OPENAI_API_KEY`) และ Thai mock streamer
+ถ้าไม่มี key — อย่าเปลี่ยน wire format นี้ เพราะ tests ผูกกับมันตรงๆ
+
+**Prisma** — field ใน DB เป็น camelCase (`isPublic`, `chatCount`, `avatarUrl`, `createdAt`)
+แต่ API contract บางที่เป็น snake_case ตาม `PROJECT.md` — เช็คของจริงใน route ก่อนแก้
+
+## Env
+
+`DATABASE_URL`, `JWT_SECRET`, `NODE_ENV` (ดู `.env.example`)
+ที่ใช้ในโค้ดแต่ยังไม่อยู่ใน `.env.example`: `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `AI_MODEL`, `TEST_BASE_URL`
+
+## ข้อควรระวัง
+
+- `prisma/dev.db` เป็นไฟล์จริงในโฟลเดอร์ — อย่า reset/migrate ทับโดยไม่ถาม
+- `public/uploads`, `public/universes`, `public/creators` ถูก gitignore (โหลดด้วย `npm run images:*`)
+- `npm test` ยิงของจริงใส่ dev server และเขียน DB จริง — ไม่ใช่ mock
+- เอกสาร `TEST_INFRA.md` / `TEST_READY.md` อธิบาย 4-tier test design ละเอียด อ่านก่อนแก้ tests
