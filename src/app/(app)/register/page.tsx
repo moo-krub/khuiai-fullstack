@@ -1,15 +1,14 @@
 'use client';
 import { useState } from 'react';
 import Link from 'next/link';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
-import { safeNextPath } from '@/lib/next-path';
+import { afterLoginTarget } from '@/lib/next-path';
 import { UserPlus, Eye, EyeOff } from 'lucide-react';
 
 export default function RegisterPage() {
   const { register } = useAuth();
   const router = useRouter();
-  const searchParams = useSearchParams();
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -25,7 +24,7 @@ export default function RegisterPage() {
     const result = await register(username, email, password);
     setLoading(false);
     if (result.success) {
-      router.push(safeNextPath(searchParams.get('next')));
+      router.push(afterLoginTarget());
     } else {
       setError(result.error || 'สมัครสมาชิกไม่สำเร็จ');
     }

@@ -1,15 +1,14 @@
 'use client';
 import { useState } from 'react';
 import Link from 'next/link';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
-import { safeNextPath } from '@/lib/next-path';
+import { afterLoginTarget } from '@/lib/next-path';
 import { LogIn, Eye, EyeOff } from 'lucide-react';
 
 export default function LoginPage() {
   const { login } = useAuth();
   const router = useRouter();
-  const searchParams = useSearchParams();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPwd, setShowPwd] = useState(false);
@@ -23,7 +22,7 @@ export default function LoginPage() {
     const result = await login(email, password);
     setLoading(false);
     if (result.success) {
-      router.push(safeNextPath(searchParams.get('next')));
+      router.push(afterLoginTarget());
     } else {
       setError(result.error || 'เข้าสู่ระบบไม่สำเร็จ');
     }

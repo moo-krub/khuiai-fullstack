@@ -153,6 +153,9 @@ route ใหม่ต้องรับทั้งสองแบบ — เค
 กลับหน้าเดิม **ห้าม `router.push('/login')` เปล่าๆ** เพราะ middleware เด้ง `/` ไปหน้า landing
 ผู้ใช้ที่กดตัวละครแล้วล็อกอินจะไปโผล่หน้าโฆษณาแทนที่จะเข้าแชท · `next` มาจาก URL จึงต้องผ่าน
 `safeNextPath()` ทุกครั้ง ไม่งั้นฟอร์มล็อกอินกลายเป็น open redirect
+อ่านค่า `next` ด้วย `afterLoginTarget()` ซึ่งใช้ `window.location` — **ห้ามใช้ `useSearchParams()`
+ในหน้า login/register** เพราะมันบังคับให้ต้องมี Suspense boundary ไม่งั้น `next build` พังตอน
+prerender (`dev` ไม่จับ — เจอตอน CI แดงเท่านั้น) ค่านี้ใช้แค่ใน submit handler จึงไม่ต้องใช้ hook
 
 **คอลัมน์นับที่ตายแล้ว** — `User.characterCount` / `messageCount` / `chatCount` **ไม่มีใคร increment**
 อ่านได้ 0 ทุกแถว ห้ามเอาไปแสดงหรือส่งออก API — ให้ `count`/`aggregate` จากตาราง `Character` แทน

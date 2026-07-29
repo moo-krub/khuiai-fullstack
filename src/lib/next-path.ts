@@ -58,3 +58,16 @@ export function loginWithNext(): string {
   const here = `${window.location.pathname}${window.location.search}`;
   return `/login?next=${encodeURIComponent(here)}`;
 }
+
+/**
+ * The `?next=` destination for the page being viewed, already validated.
+ *
+ * Read from `window.location` rather than `useSearchParams()` on purpose: that hook opts
+ * the page out of static prerendering unless it sits inside a Suspense boundary, and
+ * `next build` fails on /login and /register without one. The value is only needed inside
+ * a submit handler, which is always client-side, so no hook is required.
+ */
+export function afterLoginTarget(): string {
+  if (typeof window === 'undefined') return DEFAULT_AFTER_LOGIN;
+  return safeNextPath(new URLSearchParams(window.location.search).get('next'));
+}
