@@ -75,6 +75,10 @@ export class TestClient {
     return this.request(path, { method: 'PUT', body, headers });
   }
 
+  public async patch(path: string, body?: any, headers?: Record<string, string>): Promise<Response> {
+    return this.request(path, { method: 'PATCH', body, headers });
+  }
+
   public async delete(path: string, headers?: Record<string, string>): Promise<Response> {
     return this.request(path, { method: 'DELETE', headers });
   }

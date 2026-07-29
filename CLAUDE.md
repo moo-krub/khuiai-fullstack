@@ -135,6 +135,14 @@ OKMD ตอบ **401 `{"error":"Invalid model"}`** สำหรับโมเ�
 **client ส่ง snake_case จริง** (`is_public`, `avatar_url`, `character_id`, `package_id`)
 route ใหม่ต้องรับทั้งสองแบบ — เคยมีบั๊กที่อ่านแค่ camelCase แล้วตัวละคร private ถูกสร้างเป็น public
 
+**ค่าความสัมพันธ์ไม่ใช่เปอร์เซ็นต์** — หน้าแชทจริงแสดง `ค่าความโรแมนติก 1100` โดยแถบเต็มราว 50%
+แปลว่าเปอร์เซ็นต์คิดเทียบช่วงของ tier ปัจจุบัน (คนรู้จัก / แฟน / ...) ไม่ใช่ 0–100
+เก็บค่าดิบไว้ (ห้ามติดลบ) — threshold ของแต่ละ tier ยังไม่รู้ ต้องถามฝั่ง product
+
+**หลายแชทต่อตัวละคร** — production มี `แชทใหม่` / `แชทอื่น` ดังนั้น `POST /api/conversations`
+รับ `newChat: true` เพื่อสร้างห้องใหม่ ถ้าไม่ส่งจะ reuse ห้องล่าสุดที่ยังไม่ archive
+ค่าความสัมพันธ์อยู่ที่ **conversation** ไม่ใช่ character (character เก็บแค่ค่าเริ่มต้น)
+
 **สำรอง DB** — ใช้ `node scripts/backup-db.mjs [label]` เท่านั้น **ห้าม `cp prisma/dev.db`**
 เพราะเปิด WAL แล้ว transaction ที่ commit แล้วอาจยังอยู่ใน `dev.db-wal` การ copy ไฟล์เดียว
 จะได้ snapshot ที่ขาดข้อมูลล่าสุดแบบเงียบๆ (`VACUUM INTO` ให้ SQLite เขียนไฟล์ที่สมบูรณ์)

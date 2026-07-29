@@ -16,7 +16,7 @@ export async function GET(request: Request, { params }: { params: { id: string }
     const messages = await db.message.findMany({
       where: { conversationId: params.id },
       orderBy: { createdAt: 'asc' },
-      select: { id: true, role: true, content: true, createdAt: true },
+      select: { id: true, role: true, content: true, likedAt: true, imageUrl: true, createdAt: true },
     });
     return NextResponse.json(messages);
   } catch (error) {

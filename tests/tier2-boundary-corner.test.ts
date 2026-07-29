@@ -346,6 +346,153 @@ export function registerTier2Tests() {
       assertEquals(await balanceOf(user), before + mission.rewardCoins);
     });
 
+    test('6.17 Relationship meters are not treated as percentages', async () => {
+      // The live chat page shows a romance value of 1100, so clamping to 100 was wrong.
+      const owner = await freshUser('meterscale');
+      const res = await owner.post('/api/characters', {
+        name: `Meter Scale ${Date.now()}`,
+        personality: 'p',
+        relationship_status: 'แฟน',
+        initial_romance: 1100,
+        initial_intimacy: 250,
+      });
+      await assertStatus(res, [200, 201]);
+      const created = (await owner.json(res)).character;
+      assertEquals(created.initialRomance, 1100);
+      assertEquals(created.initialIntimacy, 250);
+      assertEquals(created.relationshipStatus, 'แฟน');
+    });
+
+    test('6.18 A conversation carries its own relationship state, seeded from the character', async () => {
+      const owner = await freshUser('convseed');
+      const charRes = await owner.post('/api/characters', {
+        name: `Seed Char ${Date.now()}`,
+        personality: 'p',
+        relationship_status: 'คนรู้จัก',
+        initial_romance: 500,
+        initial_intimacy: 20,
+      });
+      await assertStatus(charRes, [200, 201]);
+      const charId = (await owner.json(charRes)).character.id;
+
+      const reader = await freshUser('convreader');
+      const convRes = await reader.post('/api/conversations', { characterId: charId });
+      await assertStatus(convRes, [200, 201]);
+      const conversation = (await reader.json(convRes)).conversation;
+      assertEquals(conversation.relationshipStatus, 'คนรู้จัก');
+      assertEquals(conversation.romance, 500);
+      assertEquals(conversation.intimacy, 20);
+
+      // Moving the conversation's own state must not touch the character's defaults.
+      const patched = await reader.patch(`/api/conversations/${conversation.id}`, {
+        romance: 1100,
+        intimacy: 40,
+        relationshipStatus: 'แฟน',
+        notes: 'ชอบค็อกเทล',
+      });
+      await assertStatus(patched, 200);
+      const updated = (await reader.json(patched)).conversation;
+      assertEquals(updated.romance, 1100);
+      assertEquals(updated.relationshipStatus, 'แฟน');
+      assertEquals(updated.notes, 'ชอบค็อกเทล');
+
+      const charAfter = await owner.get(`/api/characters/${charId}`);
+      assertEquals((await owner.json(charAfter)).character.initialRomance, 500);
+    });
+
+    test('6.19 A reader can hold several chats with one character', async () => {
+      const owner = await freshUser('multiowner');
+      const charId = await publicCharacterOf(owner);
+      const reader = await freshUser('multireader');
+
+      const firstRes = await reader.post('/api/conversations', { characterId: charId });
+      await assertStatus(firstRes, [200, 201]);
+      const first = (await reader.json(firstRes)).conversation;
+
+      // Without newChat the same chat is reopened.
+      const reopenedRes = await reader.post('/api/conversations', { characterId: charId });
+      assertEquals((await reader.json(reopenedRes)).conversation.id, first.id);
+
+      // "แชทใหม่" starts a separate one.
+      const secondRes = await reader.post('/api/conversations', { characterId: charId, new_chat: true });
+      await assertStatus(secondRes, [200, 201]);
+      const second = (await reader.json(secondRes)).conversation;
+      assertOk(second.id !== first.id, 'newChat must create a distinct conversation');
+
+      const listRes = await reader.get(`/api/conversations?characterId=${charId}`);
+      await assertStatus(listRes, 200);
+      const list = await reader.json(listRes);
+      assertEquals(list.length, 2);
+      assertOk(list.every((c: any) => typeof c.messageCount === 'number'), 'list must report messageCount');
+    });
+
+    test('6.20 Archiving hides a chat from the default list', async () => {
+      const owner = await freshUser('archiveowner');
+      const charId = await publicCharacterOf(owner);
+      const reader = await freshUser('archivereader');
+
+      const convRes = await reader.post('/api/conversations', { characterId: charId });
+      const conversation = (await reader.json(convRes)).conversation;
+
+      await assertStatus(await reader.patch(`/api/conversations/${conversation.id}`, { archived: true }), 200);
+      assertEquals((await reader.json(await reader.get('/api/conversations'))).length, 0);
+      assertEquals((await reader.json(await reader.get('/api/conversations?archived=true'))).length, 1);
+
+      await assertStatus(await reader.patch(`/api/conversations/${conversation.id}`, { archived: false }), 200);
+      assertEquals((await reader.json(await reader.get('/api/conversations'))).length, 1);
+    });
+
+    test("6.21 A stranger cannot read or change someone else's chat", async () => {
+      const owner = await freshUser('privchatowner');
+      const charId = await publicCharacterOf(owner);
+      const reader = await freshUser('privchatreader');
+      const stranger = await freshUser('privchatstranger');
+
+      const convRes = await reader.post('/api/conversations', { characterId: charId });
+      const conversationId = (await reader.json(convRes)).conversation.id;
+
+      await assertStatus(await stranger.get(`/api/conversations/${conversationId}`), [403, 404]);
+      await assertStatus(await stranger.patch(`/api/conversations/${conversationId}`, { notes: 'x' }), [403, 404]);
+      await assertStatus(await stranger.delete(`/api/conversations/${conversationId}`), [403, 404]);
+
+      // The owner still can.
+      const detail = await reader.get(`/api/conversations/${conversationId}`);
+      await assertStatus(detail, 200);
+      const body = (await reader.json(detail)).conversation;
+      assertOk(typeof body.messageCount === 'number', 'detail must report messageCount');
+      assertOk(typeof body.daysChatting === 'number', 'detail must report daysChatting');
+    });
+
+    test('6.22 Liking a reply is idempotent and reversible', async () => {
+      const owner = await freshUser('msglikeowner');
+      const charId = await publicCharacterOf(owner);
+      const reader = await freshUser('msgliker');
+
+      const convRes = await reader.post('/api/conversations', { characterId: charId });
+      const conversationId = (await reader.json(convRes)).conversation.id;
+
+      const sent = await reader.post(`/api/conversations/${conversationId}/messages`, { content: 'สวัสดี' });
+      await assertStatus(sent, 200);
+      await sent.text();
+
+      const messages = await reader.json(await reader.get(`/api/conversations/${conversationId}/messages`));
+      const reply = messages.find((m: any) => String(m.role).toUpperCase() === 'ASSISTANT');
+      assertOk(reply, 'there must be a reply to like');
+
+      const liked = await reader.post(`/api/conversations/${conversationId}/messages/${reply.id}/like`);
+      await assertStatus(liked, 200);
+      const firstLikedAt = (await reader.json(liked)).likedAt;
+      assertOk(firstLikedAt, 'like must record a timestamp');
+
+      // Liking again keeps the original timestamp rather than moving it.
+      const again = await reader.post(`/api/conversations/${conversationId}/messages/${reply.id}/like`);
+      assertEquals((await reader.json(again)).likedAt, firstLikedAt);
+
+      await assertStatus(await reader.delete(`/api/conversations/${conversationId}/messages/${reply.id}/like`), 200);
+      const after = await reader.json(await reader.get(`/api/conversations/${conversationId}/messages`));
+      assertEquals(after.find((m: any) => m.id === reply.id).likedAt, null);
+    });
+
     test('6.11 Character detail exposes the fields the detail view needs', async () => {
       const owner = await freshUser('detail');
       const res = await owner.post('/api/characters', {
@@ -379,7 +526,10 @@ export function registerTier2Tests() {
       assertEquals(detail.viewer.hasBookmarked, false);
     });
 
-    test('6.12 Relationship meters are clamped to 0-100', async () => {
+    test('6.12 Relationship meters reject negatives but allow values above 100', async () => {
+      // This case previously asserted a clamp to 100. That was written on a wrong
+      // assumption: the live chat page shows a romance value of 1100, so the meter is
+      // not a percentage and 5000 is a legitimate value.
       const owner = await freshUser('meters');
       const res = await owner.post('/api/characters', {
         name: `Meter Char ${Date.now()}`,
@@ -389,8 +539,20 @@ export function registerTier2Tests() {
       });
       await assertStatus(res, [200, 201]);
       const created = (await owner.json(res)).character;
-      assertEquals(created.initialRomance, 100);
+      assertEquals(created.initialRomance, 5000);
       assertEquals(created.initialIntimacy, 0);
+
+      // Absurd values are still capped, and non-numbers fall back to zero.
+      const absurd = await owner.post('/api/characters', {
+        name: `Meter Absurd ${Date.now()}`,
+        personality: 'p',
+        initial_romance: 10_000_000,
+        initial_intimacy: 'มาก',
+      });
+      await assertStatus(absurd, [200, 201]);
+      const capped = (await owner.json(absurd)).character;
+      assertEquals(capped.initialRomance, 1_000_000);
+      assertEquals(capped.initialIntimacy, 0);
     });
 
     test('6.13 Liking is idempotent and reversible', async () => {

@@ -87,7 +87,12 @@ model Character {
   /// 18+ content, which the live site warns about above the fold.
   isAdult      Boolean @default(false) @map("is_adult")
   /// Starting relationship, shown as "ค่าความสัมพันธ์เริ่มต้น": a status label plus
-  /// two 0-100 meters (romance and intimacy).
+  /// two meters (romance and intimacy).
+  ///
+  /// These are NOT percentages. The live chat page shows a romance value of 1100 with
+  /// its bar about half filled, so the fill is relative to the band of the current
+  /// status tier rather than to a 0-100 range. Only non-negative is enforced here; the
+  /// tier thresholds that drive the bar are not known.
   relationshipStatus String? @map("relationship_status")
   initialRomance     Int     @default(0) @map("initial_romance")
   initialIntimacy    Int     @default(0) @map("initial_intimacy")
@@ -191,8 +196,19 @@ model Conversation {
   userId      String   @map("user_id")
   characterId String   @map("character_id")
   title       String?
-  createdAt   DateTime @default(now()) @map("created_at")
-  updatedAt   DateTime @updatedAt @map("updated_at")
+  /// Relationship state belongs to the conversation, not the character: the live chat
+  /// page shows these moving as you talk, and seeds them from the character's initial
+  /// values. A user can hold several conversations with one character, each at its own
+  /// stage.
+  relationshipStatus String? @map("relationship_status")
+  romance            Int     @default(0)
+  intimacy           Int     @default(0)
+  /// Free-text notes the reader keeps for this chat ("โน้ตตัวละคร").
+  notes       String?
+  /// Set when the chat is moved out of the sidebar list ("แชทที่จัดเก็บ").
+  archivedAt  DateTime? @map("archived_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
 
   // Relationships
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -202,6 +218,7 @@ model Conversation {
   @@index([userId])
   @@index([characterId])
   @@index([userId, characterId])
+  @@index([userId, archivedAt])
   @@map("conversations")
 }
 
@@ -211,6 +228,10 @@ model Message {
   conversationId String   @map("conversation_id")
   role           String   // USER, ASSISTANT, SYSTEM
   content        String
+  /// Set when the reader taps the thumbs-up on a reply.
+  likedAt        DateTime? @map("liked_at")
+  /// A picture generated alongside the reply, as the live greeting message carries.
+  imageUrl       String?   @map("image_url")
   createdAt      DateTime @default(now()) @map("created_at")
 
   // Relationships

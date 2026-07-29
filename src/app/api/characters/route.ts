@@ -41,8 +41,14 @@ export async function POST(request: Request) {
     const scenario = body.scenario ?? null;
     const isAdult = (body.isAdult ?? body.is_adult) === true;
     const relationshipStatus = body.relationshipStatus ?? body.relationship_status ?? null;
+    // Not a percentage: the live chat page shows a romance value of 1100 with its bar
+    // about half filled, so the fill is relative to the current status tier's band.
+    // Clamping to 100 here was wrong. Only reject negatives and absurd values.
+    const MAX_METER = 1_000_000;
     const clampMeter = (value: unknown) =>
-      typeof value === 'number' && Number.isFinite(value) ? Math.min(100, Math.max(0, Math.round(value))) : 0;
+      typeof value === 'number' && Number.isFinite(value)
+        ? Math.min(MAX_METER, Math.max(0, Math.round(value)))
+        : 0;
     const initialRomance = clampMeter(body.initialRomance ?? body.initial_romance);
     const initialIntimacy = clampMeter(body.initialIntimacy ?? body.initial_intimacy);
     if (!name || !personality) {
