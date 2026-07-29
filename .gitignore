@@ -38,3 +38,7 @@ Thumbs.db
 
 # claude code — local overrides only, ส่วนที่แชร์ทีมได้ commit ปกติ
 .claude/settings.local.json
+
+# sqlite WAL sidecars
+prisma/*.db-wal
+prisma/*.db-shm

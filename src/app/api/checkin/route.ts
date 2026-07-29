@@ -75,7 +75,14 @@ export async function POST(request: Request) {
 
       const fresh = await tx.user.findUnique({ where: { id: authUser.userId }, select: { coins: true } });
       return fresh?.coins ?? null;
-    });
+    },
+      {
+        // Prisma's 5s default is shorter than SQLite's busy timeout, so under real
+        // contention the transaction died before it ever got the write lock.
+        maxWait: 10_000,
+        timeout: 15_000,
+      }
+    );
 
     if (totalCoins === null) {
       return NextResponse.json({ error: 'Already checked in today', checkedInToday: true }, { status: 409 });

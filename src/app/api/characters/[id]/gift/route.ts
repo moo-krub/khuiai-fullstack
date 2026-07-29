@@ -55,7 +55,14 @@ export async function POST(request: Request, { params }: { params: { id: string 
       return tx.gift.create({
         data: { senderId: authUser.userId, characterId: character.id, amount, giftType },
       });
-    });
+    },
+      {
+        // Prisma's 5s default is shorter than SQLite's busy timeout, so under real
+        // contention the transaction died before it ever got the write lock.
+        maxWait: 10_000,
+        timeout: 15_000,
+      }
+    );
 
     if (!gift) {
       return NextResponse.json({ error: 'Insufficient coins balance' }, { status: 400 });
