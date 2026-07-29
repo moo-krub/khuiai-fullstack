@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
+import { logRouteError } from '@/lib/logger';
 import { getAuthUser } from '@/lib/auth';
 import { formatUser, isUniqueViolation } from '@/lib/user-identity';
 
@@ -28,7 +29,8 @@ export async function GET(request: Request) {
     if (!user) return NextResponse.json({ error: 'User not found' }, { status: 404 });
     const formattedUser = formatUser(user);
     return NextResponse.json({ user: formattedUser, ...formattedUser });
-  } catch {
+  } catch (error) {
+    logRouteError('GET /api/users/me', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

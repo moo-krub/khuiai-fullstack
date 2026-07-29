@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
+import { logRouteError } from '@/lib/logger';
 
 /** Sort keys accepted by the "ครีเอเตอร์" tab. */
 const SORTS = {
@@ -28,7 +29,8 @@ export async function GET(request: Request) {
     });
 
     return NextResponse.json(creators.map((c, i) => ({ rank: i + 1, ...c })));
-  } catch {
+  } catch (error) {
+    logRouteError('GET /api/creators', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

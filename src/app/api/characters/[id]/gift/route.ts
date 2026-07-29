@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
+import { logRouteError } from '@/lib/logger';
 import { getAuthUser } from '@/lib/auth';
 
 const DEFAULT_GIFT_AMOUNT = 10;
@@ -62,7 +63,7 @@ export async function POST(request: Request, { params }: { params: { id: string 
 
     return NextResponse.json({ success: true, gift }, { status: 201 });
   } catch (error) {
-    console.error('Gift error:', error);
+    logRouteError('POST /api/characters/[id]/gift', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

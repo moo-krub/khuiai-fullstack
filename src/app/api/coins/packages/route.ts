@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
+import { logRouteError } from '@/lib/logger';
 
 export async function GET() {
   try {
@@ -9,7 +10,8 @@ export async function GET() {
       select: { id: true, coins: true, priceThb: true, bonus: true, label: true },
     });
     return NextResponse.json(packages);
-  } catch {
+  } catch (error) {
+    logRouteError('GET /api/coins/packages', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

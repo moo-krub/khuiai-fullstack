@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
+import { logRouteError } from '@/lib/logger';
 import { getAuthUser } from '@/lib/auth';
 
 export async function GET(request: Request) {
@@ -31,7 +32,8 @@ export async function GET(request: Request) {
     });
 
     return NextResponse.json(result);
-  } catch {
+  } catch (error) {
+    logRouteError('GET /api/leaderboard/gifts', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }
@@ -59,7 +61,8 @@ export async function POST(request: Request) {
 
     const updatedUser = await db.user.findUnique({ where: { id: authUser.userId }, select: { coins: true } });
     return NextResponse.json({ success: true, newBalance: updatedUser?.coins });
-  } catch {
+  } catch (error) {
+    logRouteError('POST /api/leaderboard/gifts', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

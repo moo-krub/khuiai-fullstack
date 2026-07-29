@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
+import { logRouteError } from '@/lib/logger';
 import { getAuthUser } from '@/lib/auth';
 import { isUniqueViolation } from '@/lib/user-identity';
 
@@ -42,7 +43,8 @@ export async function POST(request: Request, { params }: { params: { id: string 
 
     const user = await db.user.findUnique({ where: { id: authUser.userId }, select: { coins: true } });
     return NextResponse.json({ success: true, coinsEarned: mission.rewardCoins, newBalance: user?.coins });
-  } catch {
+  } catch (error) {
+    logRouteError('POST /api/missions/[id]/complete', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

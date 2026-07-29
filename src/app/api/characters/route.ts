@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
+import { logRouteError } from '@/lib/logger';
 import { getAuthUser } from '@/lib/auth';
 
 export async function GET(request: Request) {
@@ -17,7 +18,8 @@ export async function GET(request: Request) {
       select: { id: true, name: true, tagline: true, personality: true, background: true, greeting: true, avatarUrl: true, creatorId: true, isPublic: true, chatCount: true, isExclusive: true, badges: true, tags: true, createdAt: true },
     });
     return NextResponse.json(characters);
-  } catch {
+  } catch (error) {
+    logRouteError('GET /api/characters', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }
@@ -57,7 +59,8 @@ export async function POST(request: Request) {
       },
     });
     return NextResponse.json({ character }, { status: 201 });
-  } catch {
+  } catch (error) {
+    logRouteError('POST /api/characters', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

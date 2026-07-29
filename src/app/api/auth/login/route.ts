@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { db } from '@/lib/db';
+import { logRouteError } from '@/lib/logger';
 import { signToken } from '@/lib/auth';
 import { formatUser } from '@/lib/user-identity';
 
@@ -29,7 +30,7 @@ export async function POST(request: Request) {
     const { passwordHash: _, ...safeUser } = user;
     return NextResponse.json({ user: formatUser(safeUser), token });
   } catch (error) {
-    console.error('Login error:', error);
+    logRouteError('POST /api/auth/login', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

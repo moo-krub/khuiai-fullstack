@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
+import { logRouteError } from '@/lib/logger';
 import { getAuthUser } from '@/lib/auth';
 
 /**
@@ -16,10 +17,29 @@ const LEGACY_PACKAGE_ORDER: Record<string, number> = {
   '6': 5,
 };
 
+/**
+ * This endpoint credits coins without taking payment — it exists so the shop flow
+ * can be exercised before a payment provider is wired up. That makes it a way to
+ * mint currency for free, so it must never be reachable by accident in a deployed
+ * environment. Simulation is allowed outside production, and in production only if
+ * ALLOW_SIMULATED_PURCHASES is set explicitly.
+ */
+function simulationAllowed(): boolean {
+  if (process.env.ALLOW_SIMULATED_PURCHASES === 'true') return true;
+  return process.env.NODE_ENV !== 'production';
+}
+
 export async function POST(request: Request) {
   try {
     const authUser = await getAuthUser(request);
     if (!authUser) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
+    if (!simulationAllowed()) {
+      return NextResponse.json(
+        { error: 'ระบบชำระเงินยังไม่พร้อมใช้งาน' },
+        { status: 503 }
+      );
+    }
 
     const body = await request.json();
     const packageId = body.packageId ?? body.package_id;
@@ -59,7 +79,8 @@ export async function POST(request: Request) {
     ]);
 
     return NextResponse.json({ success: true, newBalance: user.coins, coinsAdded: totalCoins });
-  } catch {
+  } catch (error) {
+    logRouteError('POST /api/coins/purchase', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

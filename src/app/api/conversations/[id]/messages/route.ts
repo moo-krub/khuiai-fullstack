@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
+import { logRouteError, logWarning } from '@/lib/logger';
 import { getAuthUser } from '@/lib/auth';
 import { checkRateLimit } from '@/lib/rate-limit';
 
@@ -18,7 +19,8 @@ export async function GET(request: Request, { params }: { params: { id: string }
       select: { id: true, role: true, content: true, createdAt: true },
     });
     return NextResponse.json(messages);
-  } catch {
+  } catch (error) {
+    logRouteError('GET /api/conversations/[id]/messages', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }
@@ -139,7 +141,7 @@ async function streamOpenAIResponse(
     try {
       response = await openUpstream(model, systemPrompt, messages, userMessage);
       if (failures.length) {
-        console.warn(`AI fallback: served by ${model} after ${failures.length} failure(s)`);
+        logWarning('ai_fallback_used', { servedBy: model, failures });
       }
       break;
     } catch (error) {
@@ -182,7 +184,9 @@ async function streamOpenAIResponse(
             fullContent += content;
             controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ content })}\n\n`));
           }
-        } catch {}
+        } catch {
+          // A partial or non-JSON data line: skip it rather than aborting the reply.
+        }
       }
     }
   } catch (error) {
@@ -191,7 +195,7 @@ async function streamOpenAIResponse(
     // character contradicting itself. With nothing sent yet, let the caller fall
     // back instead.
     if (!fullContent) throw error;
-    console.warn('AI stream interrupted after partial reply:', error);
+    logWarning('ai_stream_interrupted', { charactersDelivered: fullContent.length });
     controller.enqueue(new TextEncoder().encode('data: [DONE]\n\n'));
     return fullContent;
   }
@@ -261,7 +265,7 @@ export async function POST(request: Request, { params }: { params: { id: string 
         } catch (error) {
           // Every model in the chain refused before sending a token, so keep the
           // conversation alive with the scripted Thai reply.
-          console.error('AI unavailable, using mock streamer:', error);
+          logRouteError('POST /api/conversations/[id]/messages', error);
           assistantContent = await streamMockResponse(controller, conversation.character, content.trim());
         } finally {
           // Save assistant message
@@ -280,7 +284,7 @@ export async function POST(request: Request, { params }: { params: { id: string 
       },
     });
   } catch (error) {
-    console.error('Chat error:', error);
+    logRouteError('POST /api/conversations/[id]/messages', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

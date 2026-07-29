@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
+import { logRouteError } from '@/lib/logger';
 import { getAuthUser } from '@/lib/auth';
 
 function getStreakCoins(streakDay: number): number {
@@ -26,7 +27,8 @@ export async function GET(request: Request) {
     const nextCoins = getStreakCoins(streakDay + 1);
 
     return NextResponse.json({ checkedInToday, streakDay, nextCoins, coins: user.coins });
-  } catch {
+  } catch (error) {
+    logRouteError('GET /api/checkin', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }
@@ -80,7 +82,8 @@ export async function POST(request: Request) {
     }
 
     return NextResponse.json({ success: true, coinsEarned, streakDay: newStreak, totalCoins });
-  } catch {
+  } catch (error) {
+    logRouteError('POST /api/checkin', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

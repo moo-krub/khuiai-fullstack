@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
+import { logRouteError } from '@/lib/logger';
 import { getAuthUser } from '@/lib/auth';
 
 export async function POST(request: Request) {
@@ -42,7 +43,8 @@ export async function POST(request: Request) {
     }
 
     return NextResponse.json({ conversation }, { status: 201 });
-  } catch {
+  } catch (error) {
+    logRouteError('POST /api/conversations', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

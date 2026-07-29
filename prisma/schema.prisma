@@ -32,6 +32,9 @@ model User {
   universeChatCount    Int @default(0) @map("universe_chat_count")
   /// Followers gained in the last seven days — powers the "มาแรงสัปดาห์นี้" tab
   weeklyFollowerGain   Int @default(0) @map("weekly_follower_gain")
+  /// Bumped on logout to invalidate every token issued before it. Tokens carry this
+  /// value, so a leaked one stops working as soon as the user signs out.
+  tokenVersion Int       @default(0) @map("token_version")
   coins        Int       @default(100)
   streakCount  Int       @default(0) @map("streak_count")
   lastCheckin  DateTime? @map("last_checkin")

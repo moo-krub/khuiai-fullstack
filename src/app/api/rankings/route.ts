@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
+import { logRouteError } from '@/lib/logger';
 
 const TH_MONTHS = [
   'มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน',
@@ -100,7 +101,8 @@ export async function GET() {
       }),
       newCreators,
     });
-  } catch {
+  } catch (error) {
+    logRouteError('GET /api/rankings', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

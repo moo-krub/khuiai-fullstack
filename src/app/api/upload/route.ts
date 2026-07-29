@@ -3,6 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { NextResponse } from 'next/server';
 import { getAuthUser } from '@/lib/auth';
+import { logRouteError } from '@/lib/logger';
 import { checkRateLimit } from '@/lib/rate-limit';
 
 export const runtime = 'nodejs';
@@ -69,7 +70,8 @@ export async function POST(request: Request) {
     await writeFile(path.join(UPLOAD_DIR, name), buf);
 
     return NextResponse.json({ url: `/uploads/${name}`, size: file.size });
-  } catch {
+  } catch (error) {
+    logRouteError('POST /api/upload', error);
     return NextResponse.json({ error: 'อัปโหลดไม่สำเร็จ' }, { status: 500 });
   }
 }

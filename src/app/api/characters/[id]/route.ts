@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
+import { logRouteError } from '@/lib/logger';
 import { getAuthUser } from '@/lib/auth';
 
 export async function GET(request: Request, { params }: { params: { id: string } }) {
@@ -16,7 +17,8 @@ export async function GET(request: Request, { params }: { params: { id: string }
     }
 
     return NextResponse.json({ character, ...character });
-  } catch {
+  } catch (error) {
+    logRouteError('GET /api/characters/[id]', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }
@@ -47,7 +49,8 @@ export async function PUT(request: Request, { params }: { params: { id: string }
       },
     });
     return NextResponse.json({ character: updated, ...updated });
-  } catch {
+  } catch (error) {
+    logRouteError('PUT /api/characters/[id]', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }
@@ -63,7 +66,8 @@ export async function DELETE(request: Request, { params }: { params: { id: strin
 
     await db.character.delete({ where: { id: params.id } });
     return NextResponse.json({ success: true });
-  } catch {
+  } catch (error) {
+    logRouteError('DELETE /api/characters/[id]', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

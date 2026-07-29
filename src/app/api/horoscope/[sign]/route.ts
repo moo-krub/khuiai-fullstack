@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
+import { logRouteError } from '@/lib/logger';
 
 export async function GET(request: Request, { params }: { params: { sign: string } }) {
   try {
@@ -20,7 +21,8 @@ export async function GET(request: Request, { params }: { params: { sign: string
       );
     }
     return NextResponse.json(data);
-  } catch {
+  } catch (error) {
+    logRouteError('GET /api/horoscope/[sign]', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

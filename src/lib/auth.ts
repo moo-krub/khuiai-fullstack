@@ -6,14 +6,28 @@ import { createHmac, randomBytes } from 'crypto';
  * signing with it there instead of failing silently.
  */
 const DEV_JWT_SECRET = 'khuiai-secret-jwt-key-2026';
+/** Anything short enough to brute-force is not a secret. */
+const MIN_SECRET_LENGTH = 32;
 
 function resolveSecret(): string {
   const configured = process.env.JWT_SECRET;
-  if (configured) return configured;
-  if (process.env.NODE_ENV === 'production') {
+  const isProduction = process.env.NODE_ENV === 'production';
+
+  if (!isProduction) return configured || DEV_JWT_SECRET;
+
+  // Checking only for an unset variable was not enough: .env files in this project
+  // have been found carrying the development literal itself, which is published in
+  // this file and would let anyone forge a token for any account.
+  if (!configured) {
     throw new Error('JWT_SECRET must be set in production — refusing to use the development fallback');
   }
-  return DEV_JWT_SECRET;
+  if (configured === DEV_JWT_SECRET) {
+    throw new Error('JWT_SECRET is still the development value from source control — set a unique secret');
+  }
+  if (configured.length < MIN_SECRET_LENGTH) {
+    throw new Error(`JWT_SECRET must be at least ${MIN_SECRET_LENGTH} characters in production`);
+  }
+  return configured;
 }
 
 function base64urlEncode(str: string): string {

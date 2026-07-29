@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
+import { logRouteError } from '@/lib/logger';
 
 /**
  * Everything the shell and explore page need to render, in one round trip:
@@ -23,7 +24,8 @@ export async function GET() {
       badges,
       sections,
     });
-  } catch {
+  } catch (error) {
+    logRouteError('GET /api/site', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { db } from '@/lib/db';
+import { logRouteError } from '@/lib/logger';
 import { signToken } from '@/lib/auth';
 import { allocateHandle, formatUser, isUniqueViolation } from '@/lib/user-identity';
 
@@ -89,7 +90,7 @@ export async function POST(request: Request) {
     if (isUniqueViolation(error)) {
       return NextResponse.json({ error: 'Email or username already in use' }, { status: 409 });
     }
-    console.error('Register error:', error);
+    logRouteError('POST /api/auth/register', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

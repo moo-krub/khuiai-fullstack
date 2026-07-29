@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
+import { logRouteError } from '@/lib/logger';
 
 /** Public worlds for the explore page's "จักรวาล" tab. */
 export async function GET() {
@@ -14,7 +15,8 @@ export async function GET() {
       },
     });
     return NextResponse.json(universes);
-  } catch {
+  } catch (error) {
+    logRouteError('GET /api/universes', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }
