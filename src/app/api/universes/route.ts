@@ -2,6 +2,12 @@ import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { logRouteError } from '@/lib/logger';
 
+/**
+ * Reads live data, so it must not be statically prerendered — Next otherwise
+ * freezes the build-time response and serves it forever.
+ */
+export const dynamic = 'force-dynamic';
+
 /** Public worlds for the explore page's "จักรวาล" tab. */
 export async function GET() {
   try {

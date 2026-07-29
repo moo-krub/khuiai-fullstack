@@ -3,6 +3,12 @@ import { db } from '@/lib/db';
 import { logRouteError } from '@/lib/logger';
 
 /**
+ * Reads live data, so it must not be statically prerendered — Next otherwise
+ * freezes the build-time response and serves it forever.
+ */
+export const dynamic = 'force-dynamic';
+
+/**
  * Everything the shell and explore page need to render, in one round trip:
  * banners, the tag catalog, card badges and the configured rails.
  */

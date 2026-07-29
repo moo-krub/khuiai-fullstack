@@ -293,9 +293,8 @@ export function registerTier4Tests() {
       // Fetch character
       const charRes = await clientUserA.get('/api/characters');
       await assertStatus(charRes, 200);
-      const characters = Array.isArray(await clientUserA.json(charRes))
-        ? await clientUserA.json(charRes)
-        : (await clientUserA.json(charRes)).characters || [];
+      const charData = await clientUserA.json(charRes);
+      const characters = Array.isArray(charData) ? charData : charData.characters || [];
       const charId = characters.length > 0 ? characters[0].id : j1CharacterId;
 
       // Create conversation
@@ -304,7 +303,8 @@ export function registerTier4Tests() {
         characterId: charId,
       });
       await assertStatus(convRes, [200, 201]);
-      j3ConversationId = (await clientUserA.json(convRes)).conversation?.id || (await clientUserA.json(convRes)).id;
+      const convData = await clientUserA.json(convRes);
+      j3ConversationId = convData.conversation?.id || convData.id;
       assertOk(j3ConversationId, 'Multi-turn conversation ID must be generated');
 
       // Turn 1
