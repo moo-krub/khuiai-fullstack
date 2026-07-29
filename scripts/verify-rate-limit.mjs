@@ -56,6 +56,9 @@ await once(stub, 'listening');
 const app = spawn('npx', ['next', 'dev', '-p', String(APP_PORT)], {
   env: {
     ...process.env,
+    // Its own build directory: sharing .next with a server already running in this
+    // directory corrupts that server's route manifest.
+    NEXT_DIST_DIR: '.next-verify-ratelimit',
     OPENAI_API_KEY: 'stub-key',
     OPENAI_BASE_URL: `http://127.0.0.1:${STUB_PORT}`,
     AI_FALLBACK_MODELS: '',
