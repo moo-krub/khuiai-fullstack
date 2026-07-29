@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
+import { usePathname } from 'next/navigation';
 import Link from 'next/link';
 import { useAuth } from '@/lib/auth-context';
 import {
@@ -17,13 +18,14 @@ interface ChatItem {
 
 /** Desktop-only left sidebar: brand, promo banner, coin balance, quick actions, chat list. */
 export function Sidebar() {
-  const { user } = useAuth();
+  const { user, token } = useAuth();
   const { theme, setTheme } = useTheme();
   const { banners } = useSiteContent();
   const [banner, setBanner] = useState(0);
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState<'private' | 'universe'>('private');
   const [chats, setChats] = useState<ChatItem[]>([]);
+  const pathname = usePathname();
 
   useEffect(() => {
     if (banners.sidebar.length < 2) return;
@@ -32,8 +34,11 @@ export function Sidebar() {
   }, [banners.sidebar.length]);
 
   useEffect(() => {
-    if (!user) { setChats([]); return; }
-    fetch('/api/conversations')
+    if (!user || !token) { setChats([]); return; }
+    // Auth is Bearer-only, so without this header the request 401s and the list silently
+    // renders "ยังไม่มีแชท" for someone who has a dozen conversations.
+    // Re-fetching on pathname keeps a newly started chat from missing until a reload.
+    fetch('/api/conversations', { headers: { Authorization: `Bearer ${token}` } })
       .then((r) => (r.ok ? r.json() : []))
       .then((data) => {
         if (!Array.isArray(data)) return;
@@ -46,7 +51,7 @@ export function Sidebar() {
         );
       })
       .catch(() => {});
-  }, [user]);
+  }, [user, token, pathname]);
 
   const visible = chats.filter((c) => c.title.toLowerCase().includes(query.toLowerCase()));
   const active = banners.sidebar[banner];

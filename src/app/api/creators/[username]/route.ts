@@ -21,9 +21,6 @@ export async function GET(_request: Request, { params }: { params: { username: s
         avatarUrl: true,
         tier: true,
         followerCount: true,
-        characterCount: true,
-        messageCount: true,
-        chatCount: true,
         createdAt: true,
       },
     });
@@ -46,14 +43,24 @@ export async function GET(_request: Request, { params }: { params: { username: s
       },
     });
 
-    // The cached counter on the user row can drift; the public page shows what is
-    // actually visible.
-    const publicCharacterCount = await db.character.count({
+    // User.characterCount / messageCount / chatCount are dead columns — nothing
+    // increments them, so every row reads 0. Serving them would put a wrong number on
+    // the page, so the totals are aggregated from the characters instead. `characters`
+    // above is capped at 60, so its length is not the total either.
+    const totals = await db.character.aggregate({
       where: { creatorId: creator.id, isPublic: true },
+      _count: { _all: true },
+      _sum: { chatCount: true, messageCount: true, likeCount: true },
     });
 
     return NextResponse.json({
-      creator: { ...formatUser(creator), publicCharacterCount },
+      creator: {
+        ...formatUser(creator),
+        publicCharacterCount: totals._count._all,
+        chatCount: totals._sum.chatCount ?? 0,
+        messageCount: totals._sum.messageCount ?? 0,
+        likeCount: totals._sum.likeCount ?? 0,
+      },
       characters,
     });
   } catch (error) {

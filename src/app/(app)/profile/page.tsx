@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
+import { loginWithNext } from '@/lib/next-path';
 import { User, Flame, Coins, CheckCircle2, Circle, Gift, Loader2 } from 'lucide-react';
 
 interface Mission { id: string; title: string; description?: string; rewardCoins: number; category: string; isCompleted: boolean; }
@@ -24,7 +25,7 @@ export default function ProfilePage() {
   const [checkinLoading, setCheckinLoading] = useState(false);
 
   useEffect(() => {
-    if (!token) { router.push('/login'); return; }
+    if (!token) { router.push(loginWithNext()); return; }
     fetchData();
   }, [token]);
 

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
+import { loginWithNext } from '@/lib/next-path';
 import { Checklist, Counter, Field, Toggle } from '@/components/creator/fields';
 import { ImageUpload } from '@/components/creator/image-upload';
 import { LivePreview } from '@/components/creator/live-preview';
@@ -146,7 +147,7 @@ export default function CreatorPage() {
   async function submit() {
     persist(draft);
     if (!token) {
-      router.push('/login');
+      router.push(loginWithNext());
       return;
     }
     if (!requiredOk) {

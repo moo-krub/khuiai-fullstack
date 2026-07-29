@@ -149,6 +149,17 @@ route ใหม่ต้องรับทั้งสองแบบ — เค
 รับ `newChat: true` เพื่อสร้างห้องใหม่ ถ้าไม่ส่งจะ reuse ห้องล่าสุดที่ยังไม่ archive
 ค่าความสัมพันธ์อยู่ที่ **conversation** ไม่ใช่ character (character เก็บแค่ค่าเริ่มต้น)
 
+**ปลายทางหลังล็อกอิน** — gate ฝั่ง client ใช้ `loginWithNext()` (`src/lib/next-path.ts`) เพื่อพา
+กลับหน้าเดิม **ห้าม `router.push('/login')` เปล่าๆ** เพราะ middleware เด้ง `/` ไปหน้า landing
+ผู้ใช้ที่กดตัวละครแล้วล็อกอินจะไปโผล่หน้าโฆษณาแทนที่จะเข้าแชท · `next` มาจาก URL จึงต้องผ่าน
+`safeNextPath()` ทุกครั้ง ไม่งั้นฟอร์มล็อกอินกลายเป็น open redirect
+
+**คอลัมน์นับที่ตายแล้ว** — `User.characterCount` / `messageCount` / `chatCount` **ไม่มีใคร increment**
+อ่านได้ 0 ทุกแถว ห้ามเอาไปแสดงหรือส่งออก API — ให้ `count`/`aggregate` จากตาราง `Character` แทน
+
+**fetch ฝั่ง client ต้องแนบ token** — auth เป็น Bearer-only ถ้าลืม header จะได้ 401 แล้ว UI
+มักกลืนเป็น empty state เงียบๆ (sidebar เคยขึ้น "ยังไม่มีแชท" ให้คนที่มี 12 แชท)
+
 **สำรอง DB** — ใช้ `node scripts/backup-db.mjs [label]` เท่านั้น **ห้าม `cp prisma/dev.db`**
 เพราะเปิด WAL แล้ว transaction ที่ commit แล้วอาจยังอยู่ใน `dev.db-wal` การ copy ไฟล์เดียว
 จะได้ snapshot ที่ขาดข้อมูลล่าสุดแบบเงียบๆ (`VACUUM INTO` ให้ SQLite เขียนไฟล์ที่สมบูรณ์)

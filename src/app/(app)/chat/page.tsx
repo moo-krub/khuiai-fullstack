@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
+import { loginWithNext } from '@/lib/next-path';
 import { Send, Loader2, ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
 
@@ -83,7 +84,9 @@ function ChatContent() {
     // first pass token is still null even for a signed-in user. Deciding here before
     // that settles bounced people straight back to the login page.
     if (authLoading) return;
-    if (!token) { router.push(`/login`); return; }
+    // Carry where they were headed, so signing in lands on this chat and not the
+    // marketing page.
+    if (!token) { router.push(loginWithNext()); return; }
 
     const headers = { Authorization: `Bearer ${token}` };
     Promise.all([

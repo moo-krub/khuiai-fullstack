@@ -6,6 +6,7 @@
 
 import { TestClient } from './helpers/test-client';
 import { describe, test, assertOk, assertEquals, assertStatus } from './helpers/test-runner';
+import { safeNextPath, DEFAULT_AFTER_LOGIN } from '../src/lib/next-path';
 
 const clientA = new TestClient();
 const clientB = new TestClient();
@@ -17,6 +18,30 @@ let userBEmail = `boundary_user_b_${Date.now()}@example.com`;
 
 let privateCharId = '';
 let userAConvId = '';
+
+/** Fresh account so balances are predictable (registration grants 100 coins). */
+async function freshUser(tag: string) {
+  const client = new TestClient();
+  const res = await client.post('/api/auth/register', {
+    name: `Integrity ${tag}`,
+    email: `integrity_${tag}_${Date.now()}_${Math.floor(Math.random() * 1e9)}@example.com`,
+    password: 'Password123!',
+  });
+  await assertStatus(res, [200, 201]);
+  const data = await client.json(res);
+  client.setToken(data.token);
+  return client;
+}
+
+async function publicCharacterOf(client: TestClient): Promise<string> {
+  const res = await client.post('/api/characters', {
+    name: `Integrity Char ${Date.now()}_${Math.floor(Math.random() * 1e9)}`,
+    personality: 'friendly',
+  });
+  await assertStatus(res, [200, 201]);
+  const data = await client.json(res);
+  return (data.character || data).id;
+}
 
 export function registerTier2Tests() {
 
@@ -244,35 +269,11 @@ export function registerTier2Tests() {
   // conversations endpoint, and concurrent requests collected rewards repeatedly.
   // ==========================================
   describe('Tier 2 - Economy Integrity & Concurrency', () => {
-    /** Fresh account so balances are predictable (registration grants 100 coins). */
-    async function freshUser(tag: string) {
-      const client = new TestClient();
-      const res = await client.post('/api/auth/register', {
-        name: `Integrity ${tag}`,
-        email: `integrity_${tag}_${Date.now()}_${Math.floor(Math.random() * 1e9)}@example.com`,
-        password: 'Password123!',
-      });
-      await assertStatus(res, [200, 201]);
-      const data = await client.json(res);
-      client.setToken(data.token);
-      return client;
-    }
-
     async function balanceOf(client: TestClient): Promise<number> {
       const res = await client.get('/api/users/me');
       await assertStatus(res, 200);
       const data = await client.json(res);
       return (data.user || data).coins;
-    }
-
-    async function publicCharacterOf(client: TestClient): Promise<string> {
-      const res = await client.post('/api/characters', {
-        name: `Integrity Char ${Date.now()}_${Math.floor(Math.random() * 1e9)}`,
-        personality: 'friendly',
-      });
-      await assertStatus(res, [200, 201]);
-      const data = await client.json(res);
-      return (data.character || data).id;
     }
 
     test('6.1 Negative gift amount is rejected and cannot mint coins', async () => {
@@ -922,6 +923,73 @@ export function registerTier2Tests() {
       );
       assertEquals(statuses.filter(s => s === 200 || s === 201).length, 1);
       assertEquals(await balanceOf(sender), 0);
+    });
+  });
+
+  // ==========================================
+  // 7. SIGN-IN DESTINATION & PROFILE ROUTING
+  // ==========================================
+  describe('Tier 2 - Sign-in Destination & Profile Routing', () => {
+    test('7.1 The post-login destination cannot be pointed off-site', async () => {
+      // `next` arrives from the URL, so an attacker-supplied value would otherwise turn
+      // the login form into an open redirect.
+      const BS = String.fromCharCode(92);
+      const rejected = [
+        '//evil.example',
+        `/${BS}${BS}evil.example`,
+        'https://evil.example',
+        'evil.example',
+        '/login',
+        '/register?x=1',
+        '',
+      ];
+      for (const value of rejected) {
+        assertEquals(safeNextPath(value), DEFAULT_AFTER_LOGIN, `must refuse ${JSON.stringify(value)}`);
+      }
+
+      // In-app paths are kept, encoded or not, so clicking a character while signed out
+      // lands on that chat after signing in.
+      assertEquals(safeNextPath('/chat?character=abc'), '/chat?character=abc');
+      assertEquals(safeNextPath('%2Fchat%3Fcharacter%3Dabc'), '/chat?character=abc');
+      assertEquals(safeNextPath('/profile/some-creator.name'), '/profile/some-creator.name');
+    });
+
+    test('7.2 A creator page resolves for a handle that is not plain ASCII', async () => {
+      // Seeded creators have Thai names in the username column, and a percent-encoded
+      // segment does not always reach the page decoded — /profile/{handle} 404'd for them
+      // while the API resolved the same handle.
+      const owner = await freshUser('handleowner');
+      const me = await owner.json(await owner.get('/api/users/me'));
+      const handle = (me.user ?? me).username;
+      assertOk(handle, 'the account must have a handle');
+
+      const encoded = encodeURIComponent(handle);
+      await assertStatus(await clientA.get(`/api/creators/${encoded}`), 200);
+      await assertStatus(await clientA.get(`/profile/${encoded}`), 200);
+      await assertStatus(await clientA.get(`/profile/${encodeURIComponent('ไม่มีคนนี้จริง')}`), 404);
+    });
+
+    test('7.3 A creator profile counts what is actually public, not a dead column', async () => {
+      const owner = await freshUser('countowner');
+      const me = await owner.json(await owner.get('/api/users/me'));
+      const handle = (me.user ?? me).username;
+
+      await publicCharacterOf(owner);
+      const privateRes = await owner.post('/api/characters', {
+        name: 'ฉบับร่างส่วนตัว',
+        personality: 'ยังไม่เผยแพร่',
+        is_public: false,
+      });
+      await assertStatus(privateRes, [200, 201]);
+
+      const res = await clientA.get(`/api/creators/${encodeURIComponent(handle)}`);
+      await assertStatus(res, 200);
+      const { creator, characters } = await clientA.json(res);
+
+      // User.characterCount is never incremented anywhere, so it read 0 for everyone.
+      assertEquals(creator.publicCharacterCount, 1, 'the private draft must not be counted');
+      assertEquals(characters.length, 1, 'the private draft must not be listed');
+      assertOk(creator.characterCount === undefined, 'the dead cached column must not be served');
     });
   });
 }

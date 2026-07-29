@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
+import { loginWithNext } from '@/lib/next-path';
 import { Coins, ShoppingBag, Loader2, CheckCircle2 } from 'lucide-react';
 
 interface CoinPackage { id: string; coins: number; priceThb: number; bonus: number; label: string; }
@@ -21,7 +22,7 @@ export default function ShopPage() {
   }, []);
 
   async function handlePurchase(pkg: CoinPackage) {
-    if (!token) { router.push('/login'); return; }
+    if (!token) { router.push(loginWithNext()); return; }
     setPurchasing(pkg.id);
     const res = await fetch('/api/coins/purchase', {
       method: 'POST',

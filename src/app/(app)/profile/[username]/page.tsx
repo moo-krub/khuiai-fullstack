@@ -4,13 +4,27 @@ import { notFound } from 'next/navigation';
 import { db } from '@/lib/db';
 import { compactNumber } from '@/lib/i18n';
 
-export const revalidate = 300;
+export const dynamic = 'force-dynamic';
+
+/**
+ * Handles are not all ASCII — seeded creators have Thai names in the column — and a
+ * percent-encoded segment does not always reach the page decoded. Decoding here keeps
+ * /profile/{handle} working for the same handles the API already resolves.
+ */
+function decodeHandle(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
 
 /**
  * A creator's public page. The chat panel's profile button links here
  * (/profile/{username}) and until now that URL did not exist, so the button 404'd.
  */
-async function loadCreator(username: string) {
+async function loadCreator(rawUsername: string) {
+  const username = decodeHandle(rawUsername);
   const creator = await db.user.findUnique({
     where: { username },
     select: {
@@ -40,7 +54,14 @@ async function loadCreator(username: string) {
     },
   });
 
-  return { creator, characters };
+  // The list is capped at 60, so its length is not the total.
+  const totals = await db.character.aggregate({
+    where: { creatorId: creator.id, isPublic: true },
+    _count: { _all: true },
+    _sum: { chatCount: true, likeCount: true },
+  });
+
+  return { creator, characters, totals };
 }
 
 export async function generateMetadata({ params }: { params: { username: string } }): Promise<Metadata> {
@@ -57,7 +78,7 @@ export default async function CreatorProfilePage({ params }: { params: { usernam
   const data = await loadCreator(params.username);
   if (!data) notFound();
 
-  const { creator, characters } = data;
+  const { creator, characters, totals } = data;
   const name = creator.displayName ?? creator.username;
 
   return (
@@ -79,7 +100,8 @@ export default async function CreatorProfilePage({ params }: { params: { usernam
           <p className="font-barlow text-sm text-zinc-400">@{creator.username}</p>
           <p className="mt-1 font-barlow text-xs text-zinc-500">
             {creator.tier} · {compactNumber(creator.followerCount)} ผู้ติดตาม ·{' '}
-            {characters.length} ตัวละคร
+            {compactNumber(totals._count._all)} ตัวละคร ·{' '}
+            {compactNumber(totals._sum.chatCount ?? 0)} แชท
           </p>
         </div>
       </header>
