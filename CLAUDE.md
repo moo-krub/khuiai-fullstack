@@ -148,6 +148,12 @@ route ใหม่ต้องรับทั้งสองแบบ — เค
 ## Env
 
 `DATABASE_URL`, `JWT_SECRET`, `NODE_ENV` (ดู `.env.example`)
+
+**อย่า export `NODE_ENV=development` ใน shell แล้วรัน `npm run build`** — build จะพังตอน
+prerender ด้วย error ที่ชี้ผิดทาง (`useContext` เป็น null และ `<Html> should not be imported
+outside of pages/_document` ทั้งที่ไม่มีใครนำเข้า `next/document`) เพราะ Next จะใช้ prod runtime
+คู่กับ React dev build. ค่าใน `.env` ไม่มีปัญหา เพราะ Next ตัดสิน build mode ก่อนอ่าน `.env`
+ถ้า build พังแบบนี้ให้เช็ค `echo $NODE_ENV` ก่อน — ดู `docs/ci-build-failure.md`
 ที่ใช้ในโค้ดแต่ยังไม่อยู่ใน `.env.example`: `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `AI_MODEL`, `TEST_BASE_URL`
 
 ## ข้อควรระวัง

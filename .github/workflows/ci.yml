@@ -20,7 +20,11 @@ jobs:
       # point at anything shared. Long enough to satisfy the production secret check.
       DATABASE_URL: file:./ci.db
       JWT_SECRET: ci-only-secret-not-used-anywhere-else-000000
-      NODE_ENV: development
+      # NODE_ENV is deliberately NOT set here. Exporting NODE_ENV=development into
+      # `next build` makes it emit the production server runtime while loading the
+      # development React build, and prerendering then dies with a null useContext
+      # and a bogus "<Html> should not be imported outside of pages/_document".
+      # `next build` picks production on its own, and `next dev` picks development.
       TEST_BASE_URL: http://localhost:3000
       # No AI key on CI. The chat route falls back to the Thai mock streamer, which
       # keeps the SSE contract identical without spending the shared daily quota.
@@ -29,9 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Matches the version the project is developed against locally. Note this does
-      # NOT fix the build failure — the same prerender errors occur on 20 and on 24.
-      # See docs/ci-build-failure.md for what has been ruled out.
+      # Matches the version the project is developed against locally.
       - uses: actions/setup-node@v4
         with:
           node-version: 24
