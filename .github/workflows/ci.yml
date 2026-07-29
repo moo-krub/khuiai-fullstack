@@ -29,10 +29,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Matches the version the project is developed and verified against. On 20 the
-      # cold production build fails prerendering /404 and the client pages with
-      # "<Html> should not be imported outside of pages/_document" and a null
-      # useContext, which does not reproduce on 24.
+      # Matches the version the project is developed against locally. Note this does
+      # NOT fix the build failure — the same prerender errors occur on 20 and on 24.
+      # See docs/ci-build-failure.md for what has been ruled out.
       - uses: actions/setup-node@v4
         with:
           node-version: 24
