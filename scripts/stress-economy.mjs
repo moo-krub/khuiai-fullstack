@@ -18,9 +18,25 @@ async function reg(tag) {
       password: 'Password123!',
     }),
   });
-  return r.json();
+  return readJson(r, 'POST /api/auth/register');
 }
-const coins = async t => (await (await fetch(`${B}/api/users/me`, { headers: auth(t) })).json()).coins;
+/**
+ * Read a JSON body, failing with the status and a snippet instead of letting
+ * JSON.parse throw on an HTML error page. A locale redirect on an API path once made
+ * this return the rendered 404, and the crash gave no clue which call was at fault.
+ */
+async function readJson(res, label) {
+  const body = await res.text();
+  if (!res.ok) throw new Error(`${label} -> HTTP ${res.status}: ${body.slice(0, 160)}`);
+  try {
+    return JSON.parse(body);
+  } catch {
+    throw new Error(`${label} -> ${res.status} but body is not JSON (${res.headers.get('content-type')}): ${body.slice(0, 160)}`);
+  }
+}
+
+const coins = async t =>
+  (await readJson(await fetch(`${B}/api/users/me`, { headers: auth(t), redirect: 'manual' }), 'GET /api/users/me')).coins;
 
 const CONCURRENCY = Number(process.env.STRESS_CONCURRENCY) || 8;
 const ROUNDS = Number(process.env.STRESS_ROUNDS) || 10;

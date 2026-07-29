@@ -31,6 +31,14 @@ function preferredLocale(request: NextRequest): Locale {
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
+  // Belt and braces alongside the matcher below. A locale redirect on an API path
+  // turns a JSON call into an HTML 404, because fetch follows the redirect — which
+  // is how the economy stress script started failing on CI while returning a
+  // rendered not-found page for /api/users/me.
+  if (pathname.startsWith('/api') || pathname.startsWith('/_next')) {
+    return NextResponse.next();
+  }
+
   if (pathname === '/') {
     const url = request.nextUrl.clone();
     url.pathname = `/${preferredLocale(request)}`;
