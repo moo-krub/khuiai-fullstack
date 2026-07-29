@@ -48,6 +48,8 @@ model User {
   giftsSent        Gift[]            @relation("UserGiftsSent")
   coinTransactions CoinTransaction[]
   userMissions     UserMission[]
+  characterLikes     CharacterLike[]
+  characterBookmarks CharacterBookmark[]
 
   @@map("users")
 }
@@ -71,6 +73,25 @@ model Character {
   badges      String?
   /// Comma-separated tag keys (e.g. "Female,NC,นอกใจ")
   tags        String?
+  /// Persona template for the player character, shown under "บทบาท" — the live site
+  /// ships a fill-in-the-blanks profile the user adopts.
+  roleTemplate String? @map("role_template")
+  /// Opening situation, shown under "สถานการณ์".
+  scenario     String?
+  /// Cached counters the detail header shows: ไลก์ / แชท / ข้อความ / ของขวัญ.
+  /// chatCount already exists; likes and gifts are also derivable from their tables,
+  /// but the header reads them on every card so they are denormalised here.
+  likeCount    Int @default(0) @map("like_count")
+  messageCount Int @default(0) @map("message_count")
+  giftCount    Int @default(0) @map("gift_count")
+  /// 18+ content, which the live site warns about above the fold.
+  isAdult      Boolean @default(false) @map("is_adult")
+  /// Starting relationship, shown as "ค่าความสัมพันธ์เริ่มต้น": a status label plus
+  /// two 0-100 meters (romance and intimacy).
+  relationshipStatus String? @map("relationship_status")
+  initialRomance     Int     @default(0) @map("initial_romance")
+  initialIntimacy    Int     @default(0) @map("initial_intimacy")
+
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
 
@@ -78,10 +99,90 @@ model Character {
   creator       User?          @relation("CreatedCharacters", fields: [creatorId], references: [id], onDelete: SetNull)
   conversations Conversation[]
   giftsReceived Gift[]         @relation("CharacterGiftsReceived")
+  images        CharacterImage[]
+  emojis        CharacterEmoji[]
+  supportCast   SupportCharacter[]
+  likes         CharacterLike[]
+  bookmarks     CharacterBookmark[]
 
   @@index([creatorId])
   @@index([isPublic])
   @@map("characters")
+}
+
+/// Extra pictures behind the main one — the detail header pages through them ("1/5").
+model CharacterImage {
+  id          String   @id @default(cuid())
+  characterId String   @map("character_id")
+  url         String
+  sortOrder   Int      @default(0) @map("sort_order")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  character Character @relation(fields: [characterId], references: [id], onDelete: Cascade)
+
+  @@index([characterId, sortOrder])
+  @@map("character_images")
+}
+
+/// One picture per emotion, shown in the "อิโมจิตัวละคร" strip. The live site uses
+/// happy / sad / angry / embarrassed / confident / blank.
+model CharacterEmoji {
+  id          String   @id @default(cuid())
+  characterId String   @map("character_id")
+  emotion     String
+  url         String
+  sortOrder   Int      @default(0) @map("sort_order")
+
+  character Character @relation(fields: [characterId], references: [id], onDelete: Cascade)
+
+  @@unique([characterId, emotion])
+  @@map("character_emojis")
+}
+
+/// Secondary cast listed under "ตัวละครสนับสนุน", each with its own portrait and notes.
+model SupportCharacter {
+  id          String   @id @default(cuid())
+  characterId String   @map("character_id")
+  name        String
+  avatarUrl   String?  @map("avatar_url")
+  description String
+  sortOrder   Int      @default(0) @map("sort_order")
+
+  character Character @relation(fields: [characterId], references: [id], onDelete: Cascade)
+
+  @@index([characterId, sortOrder])
+  @@map("support_characters")
+}
+
+/// A like is per person, so it needs a row rather than only a counter — otherwise the
+/// same account could like a character repeatedly.
+model CharacterLike {
+  id          String   @id @default(cuid())
+  userId      String   @map("user_id")
+  characterId String   @map("character_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  character Character @relation(fields: [characterId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, characterId])
+  @@index([characterId])
+  @@map("character_likes")
+}
+
+/// The bookmark button in the detail header.
+model CharacterBookmark {
+  id          String   @id @default(cuid())
+  userId      String   @map("user_id")
+  characterId String   @map("character_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  character Character @relation(fields: [characterId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, characterId])
+  @@index([userId])
+  @@map("character_bookmarks")
 }
 
 /// Conversation container between a User and a Character

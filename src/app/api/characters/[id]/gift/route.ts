@@ -52,6 +52,10 @@ export async function POST(request: Request, { params }: { params: { id: string 
           description: `ส่งของขวัญ ${giftType} ให้ ${character.name}`,
         },
       });
+      await tx.character.update({
+        where: { id: character.id },
+        data: { giftCount: { increment: 1 } },
+      });
       return tx.gift.create({
         data: { senderId: authUser.userId, characterId: character.id, amount, giftType },
       });

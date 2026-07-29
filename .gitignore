@@ -45,3 +45,5 @@ prisma/*.db-shm
 
 # per-process next build dirs used by the verify scripts
 .next-verify-*
+
+prisma/backups/

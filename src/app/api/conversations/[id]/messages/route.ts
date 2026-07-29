@@ -271,6 +271,12 @@ export async function POST(request: Request, { params }: { params: { id: string 
           // Save assistant message
           await db.message.create({ data: { conversationId: params.id, role: 'ASSISTANT', content: assistantContent } });
           await db.conversation.update({ where: { id: params.id }, data: { updatedAt: new Date() } });
+          // Two messages were stored this turn. The detail header reads this counter
+          // on every card, so it is kept on the character rather than counted each time.
+          await db.character.update({
+            where: { id: conversation.characterId },
+            data: { messageCount: { increment: 2 } },
+          });
           controller.close();
         }
       },

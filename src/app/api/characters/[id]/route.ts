@@ -8,7 +8,17 @@ export async function GET(request: Request, { params }: { params: { id: string }
     const authUser = await getAuthUser(request);
     const character = await db.character.findUnique({
       where: { id: params.id },
-      include: { creator: { select: { id: true, username: true, avatarUrl: true } } },
+      include: {
+        creator: { select: { id: true, username: true, displayName: true, avatarUrl: true } },
+        // Everything the detail view shows: the picture gallery it pages through, the
+        // per-emotion portraits, and the secondary cast.
+        images: { orderBy: { sortOrder: 'asc' }, select: { id: true, url: true, sortOrder: true } },
+        emojis: { orderBy: { sortOrder: 'asc' }, select: { id: true, emotion: true, url: true } },
+        supportCast: {
+          orderBy: { sortOrder: 'asc' },
+          select: { id: true, name: true, avatarUrl: true, description: true },
+        },
+      },
     });
     if (!character) return NextResponse.json({ error: 'Character not found' }, { status: 404 });
 
@@ -16,7 +26,27 @@ export async function GET(request: Request, { params }: { params: { id: string }
       return NextResponse.json({ error: 'Private character access forbidden' }, { status: 403 });
     }
 
-    return NextResponse.json({ character, ...character });
+    // Whether *this* viewer has liked or bookmarked it, so the buttons render in the
+    // right state. Anonymous viewers get false rather than a query.
+    const [liked, bookmarked] = authUser
+      ? await Promise.all([
+          db.characterLike.findUnique({
+            where: { userId_characterId: { userId: authUser.userId, characterId: character.id } },
+            select: { id: true },
+          }),
+          db.characterBookmark.findUnique({
+            where: { userId_characterId: { userId: authUser.userId, characterId: character.id } },
+            select: { id: true },
+          }),
+        ])
+      : [null, null];
+
+    const payload = {
+      ...character,
+      viewer: { hasLiked: Boolean(liked), hasBookmarked: Boolean(bookmarked) },
+    };
+
+    return NextResponse.json({ character: payload, ...payload });
   } catch (error) {
     logRouteError('GET /api/characters/[id]', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });

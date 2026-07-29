@@ -346,6 +346,129 @@ export function registerTier2Tests() {
       assertEquals(await balanceOf(user), before + mission.rewardCoins);
     });
 
+    test('6.11 Character detail exposes the fields the detail view needs', async () => {
+      const owner = await freshUser('detail');
+      const res = await owner.post('/api/characters', {
+        name: `Detail Char ${Date.now()}`,
+        personality: 'playful',
+        role_template: 'ชื่อ: [ กรอกชื่อของคุณ ]',
+        scenario: 'ในบาร์ลับใกล้มหาวิทยาลัย',
+        is_adult: true,
+        relationship_status: 'คนรู้จัก',
+        initial_romance: 50,
+        initial_intimacy: 0,
+      });
+      await assertStatus(res, [200, 201]);
+      const created = (await owner.json(res)).character;
+
+      const detailRes = await owner.get(`/api/characters/${created.id}`);
+      await assertStatus(detailRes, 200);
+      const detail = (await owner.json(detailRes)).character;
+
+      assertEquals(detail.roleTemplate, 'ชื่อ: [ กรอกชื่อของคุณ ]');
+      assertEquals(detail.scenario, 'ในบาร์ลับใกล้มหาวิทยาลัย');
+      assertEquals(detail.isAdult, true);
+      assertEquals(detail.relationshipStatus, 'คนรู้จัก');
+      assertEquals(detail.initialRomance, 50);
+      assertEquals(detail.initialIntimacy, 0);
+      assertOk(Array.isArray(detail.images), 'detail must include an images array');
+      assertOk(Array.isArray(detail.emojis), 'detail must include an emojis array');
+      assertOk(Array.isArray(detail.supportCast), 'detail must include a supportCast array');
+      assertOk(detail.viewer, 'detail must report the viewer state');
+      assertEquals(detail.viewer.hasLiked, false);
+      assertEquals(detail.viewer.hasBookmarked, false);
+    });
+
+    test('6.12 Relationship meters are clamped to 0-100', async () => {
+      const owner = await freshUser('meters');
+      const res = await owner.post('/api/characters', {
+        name: `Meter Char ${Date.now()}`,
+        personality: 'p',
+        initial_romance: 5000,
+        initial_intimacy: -20,
+      });
+      await assertStatus(res, [200, 201]);
+      const created = (await owner.json(res)).character;
+      assertEquals(created.initialRomance, 100);
+      assertEquals(created.initialIntimacy, 0);
+    });
+
+    test('6.13 Liking is idempotent and reversible', async () => {
+      const owner = await freshUser('likeowner');
+      const fan = await freshUser('likefan');
+      const charId = await publicCharacterOf(owner);
+
+      const first = await fan.post(`/api/characters/${charId}/like`);
+      await assertStatus(first, 200);
+      assertEquals((await fan.json(first)).likeCount, 1);
+
+      // Liking again must not inflate the count — the like is a row per person.
+      const second = await fan.post(`/api/characters/${charId}/like`);
+      await assertStatus(second, 200);
+      assertEquals((await fan.json(second)).likeCount, 1);
+
+      const detail = await fan.get(`/api/characters/${charId}`);
+      assertEquals((await fan.json(detail)).character.viewer.hasLiked, true);
+
+      const removed = await fan.delete(`/api/characters/${charId}/like`);
+      await assertStatus(removed, 200);
+      assertEquals((await fan.json(removed)).likeCount, 0);
+
+      // Un-liking twice is not an error, and cannot drive the count negative.
+      const again = await fan.delete(`/api/characters/${charId}/like`);
+      await assertStatus(again, 200);
+      assertEquals((await fan.json(again)).likeCount, 0);
+    });
+
+    test('6.14 Concurrent likes from one account count once', async () => {
+      const owner = await freshUser('likeraceowner');
+      const fan = await freshUser('likerace');
+      const charId = await publicCharacterOf(owner);
+
+      await Promise.all(Array.from({ length: 6 }, () => fan.post(`/api/characters/${charId}/like`)));
+
+      const detail = await fan.get(`/api/characters/${charId}`);
+      const character = (await fan.json(detail)).character;
+      assertEquals(character.likeCount, 1);
+      assertEquals(character.viewer.hasLiked, true);
+    });
+
+    test('6.15 Bookmarking is idempotent, and needs a token', async () => {
+      const owner = await freshUser('bmowner');
+      const fan = await freshUser('bmfan');
+      const charId = await publicCharacterOf(owner);
+
+      await assertStatus(await fan.post(`/api/characters/${charId}/bookmark`), 200);
+      await assertStatus(await fan.post(`/api/characters/${charId}/bookmark`), 200);
+
+      const detail = await fan.get(`/api/characters/${charId}`);
+      assertEquals((await fan.json(detail)).character.viewer.hasBookmarked, true);
+
+      await assertStatus(await fan.delete(`/api/characters/${charId}/bookmark`), 200);
+      const after = await fan.get(`/api/characters/${charId}`);
+      assertEquals((await fan.json(after)).character.viewer.hasBookmarked, false);
+
+      const anonymous = new TestClient();
+      await assertStatus(await anonymous.post(`/api/characters/${charId}/bookmark`), 401);
+      await assertStatus(await anonymous.post(`/api/characters/${charId}/like`), 401);
+    });
+
+    test('6.16 A private character cannot be liked or bookmarked by a stranger', async () => {
+      const owner = await freshUser('privlike');
+      const stranger = await freshUser('privliker');
+
+      const charRes = await owner.post('/api/characters', {
+        name: `Private Like ${Date.now()}`,
+        personality: 'secret',
+        is_public: false,
+      });
+      await assertStatus(charRes, [200, 201]);
+      const charId = (await owner.json(charRes)).character.id;
+
+      await assertStatus(await stranger.post(`/api/characters/${charId}/like`), [403, 404]);
+      await assertStatus(await stranger.post(`/api/characters/${charId}/bookmark`), [403, 404]);
+    });
+
     test('6.9 Logout revokes the token everywhere, not just in the browser', async () => {
       const email = `logout_${Date.now()}_${Math.floor(Math.random() * 1e9)}@example.com`;
       const password = 'Password123!';

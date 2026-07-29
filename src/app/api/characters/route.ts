@@ -36,6 +36,15 @@ export async function POST(request: Request) {
     // characters their creator had asked to keep private.
     const avatarUrl = body.avatarUrl ?? body.avatar_url;
     const isPublic = body.isPublic ?? body.is_public;
+    // Detail-view fields, snake_case accepted alongside camelCase like the rest.
+    const roleTemplate = body.roleTemplate ?? body.role_template ?? null;
+    const scenario = body.scenario ?? null;
+    const isAdult = (body.isAdult ?? body.is_adult) === true;
+    const relationshipStatus = body.relationshipStatus ?? body.relationship_status ?? null;
+    const clampMeter = (value: unknown) =>
+      typeof value === 'number' && Number.isFinite(value) ? Math.min(100, Math.max(0, Math.round(value))) : 0;
+    const initialRomance = clampMeter(body.initialRomance ?? body.initial_romance);
+    const initialIntimacy = clampMeter(body.initialIntimacy ?? body.initial_intimacy);
     if (!name || !personality) {
       return NextResponse.json({ error: 'Name and personality are required' }, { status: 400 });
     }
@@ -56,6 +65,12 @@ export async function POST(request: Request) {
         tags: tags || null,
         badges: badges || null,
         isExclusive: isExclusive === true,
+        roleTemplate,
+        scenario,
+        isAdult,
+        relationshipStatus,
+        initialRomance,
+        initialIntimacy,
       },
     });
     return NextResponse.json({ character }, { status: 201 });

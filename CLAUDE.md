@@ -135,6 +135,10 @@ OKMD ตอบ **401 `{"error":"Invalid model"}`** สำหรับโมเ�
 **client ส่ง snake_case จริง** (`is_public`, `avatar_url`, `character_id`, `package_id`)
 route ใหม่ต้องรับทั้งสองแบบ — เคยมีบั๊กที่อ่านแค่ camelCase แล้วตัวละคร private ถูกสร้างเป็น public
 
+**สำรอง DB** — ใช้ `node scripts/backup-db.mjs [label]` เท่านั้น **ห้าม `cp prisma/dev.db`**
+เพราะเปิด WAL แล้ว transaction ที่ commit แล้วอาจยังอยู่ใน `dev.db-wal` การ copy ไฟล์เดียว
+จะได้ snapshot ที่ขาดข้อมูลล่าสุดแบบเงียบๆ (`VACUUM INTO` ให้ SQLite เขียนไฟล์ที่สมบูรณ์)
+
 **Migrations** — มี `prisma/migrations/0_init` เป็น baseline แล้ว (สร้างจาก `migrate diff`
 แล้ว `migrate resolve --applied`) ต่อจากนี้**เปลี่ยน schema ต้องสร้าง migration** ไม่ใช่ `db push`
 เช็คว่าตรงกันด้วย `npx prisma migrate status`
