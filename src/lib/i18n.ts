@@ -1,3 +1,14 @@
+import thPulled from './i18n/dictionaries/th.json';
+import enPulled from './i18n/dictionaries/en.json';
+import vnPulled from './i18n/dictionaries/vn.json';
+import phPulled from './i18n/dictionaries/ph.json';
+import jaPulled from './i18n/dictionaries/ja.json';
+import esPulled from './i18n/dictionaries/es.json';
+import ptPulled from './i18n/dictionaries/pt.json';
+import zhPulled from './i18n/dictionaries/zh.json';
+import zhTwPulled from './i18n/dictionaries/zh-tw.json';
+import koPulled from './i18n/dictionaries/ko.json';
+
 /**
  * Locale routing and copy, matching the live site's URL shape.
  *
@@ -129,8 +140,55 @@ const en: Dictionary = {
 
 const DICTIONARIES: Partial<Record<Locale, Dictionary>> = { th, en };
 
+/**
+ * Translations pulled from the live site by scripts/pull-i18n-dictionaries.mjs, keyed
+ * as the site keys them. They cover far more ground than the handful of fields this
+ * app currently renders, so only the fields with a confident counterpart are mapped —
+ * guessing at the rest would put the wrong words on screen.
+ *
+ * Everything unmapped still falls back to English for the eight locales without
+ * written copy here, which is visible rather than silently wrong.
+ */
+const PULLED: Partial<Record<Locale, Record<string, string>>> = {
+  th: thPulled,
+  en: enPulled,
+  vn: vnPulled,
+  ph: phPulled,
+  ja: jaPulled,
+  es: esPulled,
+  pt: ptPulled,
+  zh: zhPulled,
+  'zh-tw': zhTwPulled,
+  ko: koPulled,
+};
+
+/** Dictionary field <- key used by the live site. */
+const PULLED_FIELDS: Partial<Record<keyof Dictionary, string>> = {
+  signIn: 'login',
+  chatNow: 'startChatButton',
+};
+
 export function getDictionary(locale: Locale): Dictionary {
-  return DICTIONARIES[locale] ?? en;
+  const base = DICTIONARIES[locale] ?? en;
+  const pulled = PULLED[locale];
+  if (!pulled) return base;
+
+  const overrides: Partial<Dictionary> = {};
+  for (const [field, key] of Object.entries(PULLED_FIELDS) as [keyof Dictionary, string][]) {
+    const value = pulled[key];
+    // "$undefined" appears in the payload where the site had no value for a key.
+    if (typeof value === 'string' && value && value !== '$undefined') {
+      (overrides as Record<string, string>)[field] = value;
+    }
+  }
+  return { ...base, ...overrides };
+}
+
+/** Every locale that now renders at least one string in its own language. */
+export function localisedFieldCount(locale: Locale): number {
+  const pulled = PULLED[locale];
+  if (!pulled) return 0;
+  return Object.values(PULLED_FIELDS).filter(key => key && pulled[key] && pulled[key] !== '$undefined').length;
 }
 
 /** 305012 -> "305k", 3120000 -> "3.1m" — the compact form the cards use. */
