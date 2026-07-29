@@ -74,6 +74,7 @@ export async function POST(request: Request) {
         id: true,
         username: true,
         displayName: true,
+        tokenVersion: true,
         email: true,
         avatarUrl: true,
         tier: true,
@@ -83,7 +84,7 @@ export async function POST(request: Request) {
       },
     });
 
-    const token = await signToken({ userId: user.id, email: user.email });
+    const token = await signToken({ userId: user.id, email: user.email, tokenVersion: user.tokenVersion });
     return NextResponse.json({ user: formatUser(user), token }, { status: 201 });
   } catch (error) {
     // Concurrent signups can both pass the checks above and collide at insert time.

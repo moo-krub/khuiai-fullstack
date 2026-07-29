@@ -1,4 +1,5 @@
-import { createHmac, randomBytes } from 'crypto';
+import { createHmac, timingSafeEqual } from 'crypto';
+import { db } from '@/lib/db';
 
 /**
  * The development fallback is a literal in this repository, so anyone could forge
@@ -47,15 +48,23 @@ function base64urlDecode(str: string): string {
 export interface JWTPayload {
   userId: string;
   email: string;
+  /** User.tokenVersion when the token was issued; logout bumps it to revoke. */
+  tv?: number;
   iat?: number;
   exp?: number;
 }
 
-export async function signToken(payload: { userId: string; email: string }): Promise<string> {
+export async function signToken(payload: {
+  userId: string;
+  email: string;
+  tokenVersion?: number;
+}): Promise<string> {
   const header = base64urlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
   const claims = base64urlEncode(
     JSON.stringify({
-      ...payload,
+      userId: payload.userId,
+      email: payload.email,
+      tv: payload.tokenVersion ?? 0,
       iat: Math.floor(Date.now() / 1000),
       exp: Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 7, // 7 days
     })
@@ -75,7 +84,12 @@ export async function verifyToken(token: string): Promise<JWTPayload> {
     .update(`${header}.${claims}`)
     .digest('base64url');
 
-  if (signature !== expectedSig) throw new Error('Invalid token signature');
+  // Constant-time compare: a plain !== leaks how much of the signature matched.
+  const provided = Buffer.from(signature);
+  const expected = Buffer.from(expectedSig);
+  if (provided.length !== expected.length || !timingSafeEqual(provided, expected)) {
+    throw new Error('Invalid token signature');
+  }
 
   const decoded = JSON.parse(base64urlDecode(claims)) as JWTPayload;
   if (decoded.exp && decoded.exp < Math.floor(Date.now() / 1000)) {
@@ -84,12 +98,29 @@ export async function verifyToken(token: string): Promise<JWTPayload> {
   return decoded;
 }
 
+/**
+ * Resolve the caller from the Authorization header.
+ *
+ * This costs one indexed lookup per authenticated request, which buys two things a
+ * self-contained JWT cannot give: logout that actually revokes (the token carries
+ * the tokenVersion it was signed with, and logout bumps the stored one), and
+ * immediate rejection of tokens belonging to a deleted account.
+ */
 export async function getAuthUser(request: Request): Promise<JWTPayload | null> {
   try {
     const authHeader = request.headers.get('authorization');
     if (!authHeader?.startsWith('Bearer ')) return null;
-    const token = authHeader.slice(7);
-    return await verifyToken(token);
+
+    const payload = await verifyToken(authHeader.slice(7));
+
+    const user = await db.user.findUnique({
+      where: { id: payload.userId },
+      select: { tokenVersion: true },
+    });
+    if (!user) return null;
+    if ((payload.tv ?? 0) !== user.tokenVersion) return null;
+
+    return payload;
   } catch {
     return null;
   }

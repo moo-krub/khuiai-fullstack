@@ -346,6 +346,44 @@ export function registerTier2Tests() {
       assertEquals(await balanceOf(user), before + mission.rewardCoins);
     });
 
+    test('6.9 Logout revokes the token everywhere, not just in the browser', async () => {
+      const email = `logout_${Date.now()}_${Math.floor(Math.random() * 1e9)}@example.com`;
+      const password = 'Password123!';
+
+      const first = new TestClient();
+      const regRes = await first.post('/api/auth/register', { name: 'Logout Probe', email, password });
+      await assertStatus(regRes, [200, 201]);
+      first.setToken((await first.json(regRes)).token);
+
+      // A second device holding its own token for the same account.
+      const second = new TestClient();
+      const loginRes = await second.post('/api/auth/login', { email, password });
+      await assertStatus(loginRes, 200);
+      second.setToken((await second.json(loginRes)).token);
+
+      await assertStatus(await first.get('/api/users/me'), 200);
+      await assertStatus(await second.get('/api/users/me'), 200);
+
+      await assertStatus(await first.post('/api/auth/logout'), 200);
+
+      // Both tokens must now be refused — this is the part clearing localStorage
+      // could never do.
+      await assertStatus(await first.get('/api/users/me'), 401);
+      await assertStatus(await second.get('/api/users/me'), 401);
+
+      // Signing in again issues a token that works.
+      const again = new TestClient();
+      const reloginRes = await again.post('/api/auth/login', { email, password });
+      await assertStatus(reloginRes, 200);
+      again.setToken((await again.json(reloginRes)).token);
+      await assertStatus(await again.get('/api/users/me'), 200);
+    });
+
+    test('6.10 Logout requires a valid token', async () => {
+      const anonymous = new TestClient();
+      await assertStatus(await anonymous.post('/api/auth/logout'), 401);
+    });
+
     test('6.7 Registration rejects a password shorter than the client-side rule', async () => {
       const client = new TestClient();
       const res = await client.post('/api/auth/register', {

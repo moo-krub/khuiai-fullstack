@@ -95,6 +95,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   function logout() {
+    // Tell the server first so the token is revoked rather than merely forgotten;
+    // a token only dropped from storage stayed valid for the rest of its week.
+    // Local state is cleared regardless, so a failed request still signs you out here.
+    if (token) {
+      fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        keepalive: true,
+      }).catch(() => {});
+    }
     localStorage.removeItem('khuiai_token');
     setToken(null);
     setUser(null);

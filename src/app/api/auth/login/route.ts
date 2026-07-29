@@ -26,7 +26,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Invalid credentials' }, { status: 401 });
     }
 
-    const token = await signToken({ userId: user.id, email: user.email });
+    const token = await signToken({ userId: user.id, email: user.email, tokenVersion: user.tokenVersion });
     const { passwordHash: _, ...safeUser } = user;
     return NextResponse.json({ user: formatUser(safeUser), token });
   } catch (error) {
