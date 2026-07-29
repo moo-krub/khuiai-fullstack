@@ -14,6 +14,9 @@ const USER_SELECT = {
   coins: true,
   streakCount: true,
   lastCheckin: true,
+  bannedWords: true,
+  readingMode: true,
+  shortcuts: true,
   createdAt: true,
 } as const;
 
@@ -52,6 +55,29 @@ export async function PUT(request: Request) {
           : undefined;
     const username = typeof body.username === 'string' ? body.username.trim() : undefined;
     const avatarUrl = body.avatarUrl ?? body.avatar_url;
+    // Reader preferences from the chat panel. bannedWords is newline-separated so a
+    // phrase can contain a comma; shortcuts is opaque JSON owned by the client.
+    const bannedWords =
+      typeof (body.bannedWords ?? body.banned_words) === 'string'
+        ? (body.bannedWords ?? body.banned_words).slice(0, 4_000)
+        : undefined;
+    const readingMode =
+      typeof (body.readingMode ?? body.reading_mode) === 'boolean'
+        ? (body.readingMode ?? body.reading_mode)
+        : undefined;
+    let shortcuts: string | undefined;
+    if (body.shortcuts !== undefined) {
+      const raw = typeof body.shortcuts === 'string' ? body.shortcuts : JSON.stringify(body.shortcuts);
+      if (raw.length > 4_000) {
+        return NextResponse.json({ error: 'shortcuts is too large' }, { status: 400 });
+      }
+      try {
+        JSON.parse(raw);
+      } catch {
+        return NextResponse.json({ error: 'shortcuts must be valid JSON' }, { status: 400 });
+      }
+      shortcuts = raw;
+    }
 
     if (username !== undefined && username.length === 0) {
       return NextResponse.json({ error: 'Username cannot be empty' }, { status: 400 });
@@ -66,6 +92,9 @@ export async function PUT(request: Request) {
         ...(username !== undefined && { username }),
         ...(displayName !== undefined && { displayName }),
         ...(avatarUrl !== undefined && { avatarUrl }),
+        ...(bannedWords !== undefined && { bannedWords }),
+        ...(readingMode !== undefined && { readingMode }),
+        ...(shortcuts !== undefined && { shortcuts }),
       },
       select: USER_SELECT,
     });

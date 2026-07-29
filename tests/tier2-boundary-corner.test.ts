@@ -346,6 +346,202 @@ export function registerTier2Tests() {
       assertEquals(await balanceOf(user), before + mission.rewardCoins);
     });
 
+    test('6.23 A report can be filed, and refiling updates rather than stacks', async () => {
+      const owner = await freshUser('reportowner');
+      const charId = await publicCharacterOf(owner);
+      const reporter = await freshUser('reporter');
+
+      const first = await reporter.post('/api/reports', {
+        target_type: 'character',
+        target_id: charId,
+        category: 'inappropriateImage',
+        imageReason: 'realPerson',
+        details: 'ใช้รูปบุคคลจริง',
+        contact_type: 'email',
+        contact_value: 'someone@example.com',
+      });
+      await assertStatus(first, 201);
+      const firstBody = await reporter.json(first);
+      assertEquals(firstBody.updated, false);
+      assertEquals(firstBody.report.status, 'OPEN');
+
+      // The same person reporting the same target again is an update, not a second
+      // complaint — otherwise one account could manufacture a pile of them.
+      const second = await reporter.post('/api/reports', {
+        target_type: 'CHARACTER',
+        target_id: charId,
+        category: 'copyright',
+        details: 'คัดลอกผลงาน',
+        workTitle: 'ผลงานต้นฉบับ',
+        relationship: 'owner',
+        sourceLink: 'https://example.com/original',
+      });
+      await assertStatus(second, 200);
+      assertEquals((await reporter.json(second)).updated, true);
+
+      const mine = await reporter.json(await reporter.get('/api/reports'));
+      assertEquals(mine.length, 1);
+      assertEquals(mine[0].category, 'copyright');
+
+      // Somebody else's report list must not include it.
+      const other = await freshUser('reportother');
+      assertEquals((await other.json(await other.get('/api/reports'))).length, 0);
+    });
+
+    test('6.24 Reports validate their category, target and existence', async () => {
+      const reporter = await freshUser('reportvalid');
+      const owner = await freshUser('reportvalidowner');
+      const charId = await publicCharacterOf(owner);
+
+      await assertStatus(
+        await reporter.post('/api/reports', { target_type: 'CHARACTER', target_id: charId, category: 'nonsense', details: 'x' }),
+        400
+      );
+      await assertStatus(
+        await reporter.post('/api/reports', { target_type: 'PLANET', target_id: charId, category: 'spam', details: 'x' }),
+        400
+      );
+      await assertStatus(
+        await reporter.post('/api/reports', { target_type: 'CHARACTER', target_id: charId, category: 'spam', details: '' }),
+        400
+      );
+      // A report about something that does not exist keeps the queue about real content.
+      await assertStatus(
+        await reporter.post('/api/reports', { target_type: 'CHARACTER', target_id: 'does-not-exist', category: 'spam', details: 'x' }),
+        404
+      );
+
+      const anonymous = new TestClient();
+      await assertStatus(
+        await anonymous.post('/api/reports', { target_type: 'CHARACTER', target_id: charId, category: 'spam', details: 'x' }),
+        401
+      );
+    });
+
+    test('6.25 A creator has a public profile at their handle', async () => {
+      const creator = await freshUser('creatorprofile');
+      const me = await creator.json(await creator.get('/api/users/me'));
+      const username = (me.user || me).username;
+      assertOk(username, 'the account must have a handle');
+
+      const charId = await publicCharacterOf(creator);
+      // A private character must not appear on a public page.
+      const privateRes = await creator.post('/api/characters', {
+        name: `Hidden ${Date.now()}`,
+        personality: 'secret',
+        is_public: false,
+      });
+      await assertStatus(privateRes, [200, 201]);
+
+      const visitor = new TestClient();
+      const res = await visitor.get(`/api/creators/${encodeURIComponent(username)}`);
+      await assertStatus(res, 200);
+      const body = await visitor.json(res);
+      assertEquals(body.creator.username, username);
+      assertEquals(body.creator.publicCharacterCount, 1);
+      assertEquals(body.characters.length, 1);
+      assertEquals(body.characters[0].id, charId);
+
+      await assertStatus(await visitor.get('/api/creators/no-such-handle-here'), 404);
+    });
+
+    test('6.26 Reader preferences round-trip, and shortcuts must be JSON', async () => {
+      const reader = await freshUser('prefs');
+
+      const res = await reader.put('/api/users/me', {
+        banned_words: 'คำที่หนึ่ง\nคำที่สอง',
+        reading_mode: true,
+        shortcuts: { insert: ['* *', '" "'] },
+      });
+      await assertStatus(res, 200);
+      const user = (await reader.json(res)).user;
+      assertEquals(user.readingMode, true);
+      assertEquals(user.bannedWords, 'คำที่หนึ่ง\nคำที่สอง');
+      assertEquals(JSON.parse(user.shortcuts).insert.length, 2);
+
+      await assertStatus(await reader.put('/api/users/me', { shortcuts: 'not json{' }), 400);
+    });
+
+    test('6.27 A chat can pick a model, but only from the configured chain', async () => {
+      const owner = await freshUser('modelowner');
+      const charId = await publicCharacterOf(owner);
+      const reader = await freshUser('modelreader');
+
+      const convRes = await reader.post('/api/conversations', { characterId: charId });
+      const conversationId = (await reader.json(convRes)).conversation.id;
+
+      // An arbitrary model would let one reader spend the shared provider quota
+      // wherever they liked.
+      await assertStatus(
+        await reader.patch(`/api/conversations/${conversationId}`, { ai_model: 'gpt-9-ultra-expensive' }),
+        400
+      );
+
+      // Ask the server which models it allows rather than guessing from this process's
+      // env — the runner does not read the server's .env.
+      const modelsRes = await reader.get('/api/ai/models');
+      await assertStatus(modelsRes, 200);
+      const { models, default: defaultModel } = await reader.json(modelsRes);
+      assertOk(Array.isArray(models) && models.length > 0, 'The chain must expose at least one model');
+      assertEquals(defaultModel, models[0]);
+
+      const allowed = models[0];
+      const set = await reader.patch(`/api/conversations/${conversationId}`, { ai_model: allowed });
+      await assertStatus(set, 200);
+      assertEquals((await reader.json(set)).conversation.aiModel, allowed);
+
+      const cleared = await reader.patch(`/api/conversations/${conversationId}`, { ai_model: null });
+      await assertStatus(cleared, 200);
+      assertEquals((await reader.json(cleared)).conversation.aiModel, null);
+
+      const toggled = await reader.patch(`/api/conversations/${conversationId}`, { relationship_mode: false });
+      assertEquals((await reader.json(toggled)).conversation.relationshipMode, false);
+    });
+
+    test('6.28 A character quest pays out once, even under concurrent claims', async () => {
+      const owner = await freshUser('questowner');
+      const charId = await publicCharacterOf(owner);
+
+      // Quests are authored data; create one directly through the seeded API surface by
+      // asking the character endpoint for its (initially empty) quest list first.
+      const emptyList = await owner.get(`/api/characters/${charId}/quests`);
+      await assertStatus(emptyList, 200);
+      assertEquals((await owner.json(emptyList)).length, 0);
+
+      const questRes = await owner.post(`/api/characters/${charId}/quests`, {
+        title: 'คุยครบ 10 ข้อความ',
+        reward_coins: 30,
+      });
+      await assertStatus(questRes, 201);
+      const quest = (await owner.json(questRes)).quest;
+
+      const reader = await freshUser('questreader');
+      const listed = await reader.json(await reader.get(`/api/characters/${charId}/quests`));
+      assertEquals(listed.length, 1);
+      assertEquals(listed[0].isCompleted, false);
+      assertEquals(listed[0].rewardCoins, 30);
+
+      const before = await balanceOf(reader);
+      const statuses = await Promise.all(
+        Array.from({ length: 6 }, () =>
+          reader.post(`/api/characters/${charId}/quests/${quest.id}/complete`).then(r => r.status)
+        )
+      );
+      assertEquals(statuses.filter(s => s === 200).length, 1);
+      assertEquals(await balanceOf(reader), before + 30);
+
+      const after = await reader.json(await reader.get(`/api/characters/${charId}/quests`));
+      assertEquals(after[0].isCompleted, true);
+
+      await assertStatus(await reader.post(`/api/characters/${charId}/quests/does-not-exist/complete`), 404);
+
+      // Only the character's creator may author quests.
+      await assertStatus(
+        await reader.post(`/api/characters/${charId}/quests`, { title: 'ของปลอม', reward_coins: 9999 }),
+        403
+      );
+    });
+
     test('6.17 Relationship meters are not treated as percentages', async () => {
       // The live chat page shows a romance value of 1100, so clamping to 100 was wrong.
       const owner = await freshUser('meterscale');

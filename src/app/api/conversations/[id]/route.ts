@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { logRouteError } from '@/lib/logger';
 import { getAuthUser } from '@/lib/auth';
+import { allowedModels, isAllowedModel } from '@/lib/ai-models';
 
 const MAX_METER = 1_000_000;
 const MAX_NOTES = 10_000;
@@ -39,6 +40,8 @@ export async function GET(request: Request, { params }: { params: { id: string }
         intimacy: true,
         notes: true,
         archivedAt: true,
+        relationshipMode: true,
+        aiModel: true,
         createdAt: true,
         updatedAt: true,
         character: {
@@ -89,6 +92,27 @@ export async function PATCH(request: Request, { params }: { params: { id: string
     const romance = meter(body.romance);
     const intimacy = meter(body.intimacy);
     const archived = typeof body.archived === 'boolean' ? body.archived : undefined;
+    const relationshipMode =
+      typeof (body.relationshipMode ?? body.relationship_mode) === 'boolean'
+        ? (body.relationshipMode ?? body.relationship_mode)
+        : undefined;
+
+    // Picking a model has to be limited to the configured chain: the provider quota is
+    // shared platform-wide, so an arbitrary model name would let one reader spend
+    // everyone's budget wherever they liked. null clears the override.
+    let aiModel: string | null | undefined;
+    const requestedModel = body.aiModel ?? body.ai_model;
+    if (requestedModel === null) {
+      aiModel = null;
+    } else if (requestedModel !== undefined) {
+      if (!isAllowedModel(requestedModel)) {
+        return NextResponse.json(
+          { error: `aiModel must be one of ${allowedModels().join(', ')}` },
+          { status: 400 }
+        );
+      }
+      aiModel = requestedModel;
+    }
 
     const conversation = await db.conversation.update({
       where: { id: params.id },
@@ -99,6 +123,8 @@ export async function PATCH(request: Request, { params }: { params: { id: string
         ...(romance !== undefined && { romance }),
         ...(intimacy !== undefined && { intimacy }),
         ...(archived !== undefined && { archivedAt: archived ? new Date() : null }),
+        ...(relationshipMode !== undefined && { relationshipMode }),
+        ...(aiModel !== undefined && { aiModel }),
       },
       select: {
         id: true,
@@ -108,6 +134,8 @@ export async function PATCH(request: Request, { params }: { params: { id: string
         intimacy: true,
         notes: true,
         archivedAt: true,
+        relationshipMode: true,
+        aiModel: true,
         updatedAt: true,
       },
     });

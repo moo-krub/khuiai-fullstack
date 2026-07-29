@@ -12,6 +12,8 @@ const CONVERSATION_SELECT = {
   intimacy: true,
   notes: true,
   archivedAt: true,
+  relationshipMode: true,
+  aiModel: true,
   createdAt: true,
   updatedAt: true,
 } as const;

@@ -130,6 +130,12 @@ OKMD ตอบ **401 `{"error":"Invalid model"}`** สำหรับโมเ�
 
 เปลี่ยนโมเดลแก้แค่ `AI_MODEL` ใน `.env` ไม่ต้องแตะโค้ด
 
+**เลือกโมเดลต่อแชทได้** — `PATCH /api/conversations/:id` รับ `ai_model` แต่ต้องอยู่ใน chain เท่านั้น
+(`src/lib/ai-models.ts`) เพราะโควตาเป็นของ**ทั้งแพลตฟอร์มร่วมกัน** ถ้ารับชื่อโมเดลอิสระ
+ผู้ใช้คนเดียวเผาโควตาคนอื่นได้ · `null` = ล้างค่ากลับไปใช้ `AI_MODEL`
+รายชื่อที่เลือกได้อ่านจาก `GET /api/ai/models` — **ห้าม hardcode ฝั่ง client หรือใน test**
+(เคยพลาด: test อ่าน `process.env.AI_MODEL` ของ process ตัวเอง ซึ่งไม่ได้โหลด `.env` ของเซิร์ฟเวอร์)
+
 **Prisma** — field ใน DB เป็น camelCase (`isPublic`, `chatCount`, `avatarUrl`, `createdAt`)
 แต่ API contract บางที่เป็น snake_case ตาม `PROJECT.md` — เช็คของจริงใน route ก่อนแก้
 **client ส่ง snake_case จริง** (`is_public`, `avatar_url`, `character_id`, `package_id`)

@@ -35,6 +35,11 @@ model User {
   /// Bumped on logout to invalidate every token issued before it. Tokens carry this
   /// value, so a leaked one stops working as soon as the user signs out.
   tokenVersion Int       @default(0) @map("token_version")
+  /// Reader preferences from the chat panel. bannedWords is a newline-separated list
+  /// ("คำที่ไม่ต้องการ"); shortcuts is JSON for the quick-insert buttons.
+  bannedWords  String?   @map("banned_words")
+  readingMode  Boolean   @default(false) @map("reading_mode")
+  shortcuts    String?
   coins        Int       @default(100)
   streakCount  Int       @default(0) @map("streak_count")
   lastCheckin  DateTime? @map("last_checkin")
@@ -50,6 +55,8 @@ model User {
   userMissions     UserMission[]
   characterLikes     CharacterLike[]
   characterBookmarks CharacterBookmark[]
+  reportsFiled       Report[]            @relation("ReportsFiled")
+  questProgress      UserCharacterQuest[]
 
   @@map("users")
 }
@@ -109,6 +116,7 @@ model Character {
   supportCast   SupportCharacter[]
   likes         CharacterLike[]
   bookmarks     CharacterBookmark[]
+  quests        CharacterQuest[]
 
   @@index([creatorId])
   @@index([isPublic])
@@ -120,6 +128,8 @@ model CharacterImage {
   id          String   @id @default(cuid())
   characterId String   @map("character_id")
   url         String
+  /// IMAGE or VIDEO — the panel lists both under "รูปภาพและวิดีโอ".
+  kind        String   @default("IMAGE")
   sortOrder   Int      @default(0) @map("sort_order")
   createdAt   DateTime @default(now()) @map("created_at")
 
@@ -190,6 +200,72 @@ model CharacterBookmark {
   @@map("character_bookmarks")
 }
 
+/// Per-character quests, shown as "ภารกิจ (4)" on the detail dialog. The existing
+/// Mission model is platform-wide; these belong to one character.
+model CharacterQuest {
+  id          String   @id @default(cuid())
+  characterId String   @map("character_id")
+  title       String
+  description String?
+  rewardCoins Int      @default(0) @map("reward_coins")
+  sortOrder   Int      @default(0) @map("sort_order")
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  character Character            @relation(fields: [characterId], references: [id], onDelete: Cascade)
+  progress  UserCharacterQuest[]
+
+  @@index([characterId, sortOrder])
+  @@map("character_quests")
+}
+
+/// One row per reader per quest, so a reward can only be collected once.
+model UserCharacterQuest {
+  id          String    @id @default(cuid())
+  userId      String    @map("user_id")
+  questId     String    @map("quest_id")
+  isCompleted Boolean   @default(false) @map("is_completed")
+  completedAt DateTime? @map("completed_at")
+
+  user  User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  quest CharacterQuest @relation(fields: [questId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, questId])
+  @@map("user_character_quests")
+}
+
+/// A moderation report. A platform carrying adult user-generated content needs a way
+/// for readers to flag it, so this is deliberately broad: any target type, the same
+/// categories the live site offers, and the extra fields its copyright form collects.
+model Report {
+  id         String   @id @default(cuid())
+  reporterId String   @map("reporter_id")
+  /// CHARACTER, USER, COMMENT, POST or UNIVERSE.
+  targetType String   @map("target_type")
+  targetId   String   @map("target_id")
+  /// One of the categories in REPORT_CATEGORIES (src/lib/reports.ts).
+  category   String
+  /// Narrows an inappropriateImage report: realPerson, explicit, violent or other.
+  imageReason String? @map("image_reason")
+  details    String
+  /// Copyright claims carry provenance the other categories do not.
+  workTitle    String? @map("work_title")
+  relationship String?
+  sourceLink   String? @map("source_link")
+  contactType  String? @map("contact_type")
+  contactValue String? @map("contact_value")
+  /// OPEN, REVIEWING, ACTIONED or DISMISSED.
+  status     String   @default("OPEN")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  reporter User @relation("ReportsFiled", fields: [reporterId], references: [id], onDelete: Cascade)
+
+  @@index([targetType, targetId])
+  @@index([reporterId])
+  @@index([status])
+  @@map("reports")
+}
+
 /// Conversation container between a User and a Character
 model Conversation {
   id          String   @id @default(cuid())
@@ -203,6 +279,11 @@ model Conversation {
   relationshipStatus String? @map("relationship_status")
   romance            Int     @default(0)
   intimacy           Int     @default(0)
+  /// The "โหมดความสัมพันธ์ (ทดลอง)" switch, per chat.
+  relationshipMode Boolean @default(true) @map("relationship_mode")
+  /// Overrides AI_MODEL for this chat only, chosen from a server-side allowlist so a
+  /// reader cannot point the shared provider quota at an arbitrary model.
+  aiModel     String?  @map("ai_model")
   /// Free-text notes the reader keeps for this chat ("โน้ตตัวละคร").
   notes       String?
   /// Set when the chat is moved out of the sidebar list ("แชทที่จัดเก็บ").

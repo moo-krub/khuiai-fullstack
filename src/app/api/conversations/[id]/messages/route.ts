@@ -74,13 +74,20 @@ async function streamMockResponse(controller: ReadableStreamDefaultController, c
  * provider — keeps real AI replies flowing instead of dropping every user to the
  * mock streamer. See CLAUDE.md for the measured latency/quota trade-offs.
  */
-function modelChain(): string[] {
+function modelChain(preferred?: string | null): string[] {
   const primary = process.env.AI_MODEL || 'gpt-4o-mini';
   const fallbacks = (process.env.AI_FALLBACK_MODELS || '')
     .split(',')
     .map(m => m.trim())
     .filter(Boolean);
-  return [...new Set([primary, ...fallbacks])];
+  const chain = [...new Set([primary, ...fallbacks])];
+  // A chat's chosen model goes first but keeps the rest of the chain behind it, so
+  // picking a model never means losing the fallbacks when its quota runs out. The
+  // value was validated against the same list when it was set.
+  if (preferred && chain.includes(preferred)) {
+    return [preferred, ...chain.filter(m => m !== preferred)];
+  }
+  return chain;
 }
 
 /**
@@ -129,11 +136,12 @@ async function streamOpenAIResponse(
   controller: ReadableStreamDefaultController,
   character: { name: string; personality: string; background: string },
   messages: Array<{ role: string; content: string }>,
-  userMessage: string
+  userMessage: string,
+  preferredModel?: string | null
 ): Promise<string> {
   const systemPrompt = `คุณคือ ${character.name} ${character.personality}. ${character.background}. พูดภาษาไทยเป็นธรรมชาติ ห้ามพูดว่าตัวเองเป็น AI`;
 
-  const chain = modelChain();
+  const chain = modelChain(preferredModel);
   let response: (Response & { body: ReadableStream<Uint8Array> }) | undefined;
   const failures: string[] = [];
 
@@ -258,7 +266,13 @@ export async function POST(request: Request, { params }: { params: { id: string 
         let assistantContent = '';
         try {
           if (process.env.OPENAI_API_KEY) {
-            assistantContent = await streamOpenAIResponse(controller, conversation.character, history, content.trim());
+            assistantContent = await streamOpenAIResponse(
+              controller,
+              conversation.character,
+              history,
+              content.trim(),
+              conversation.aiModel
+            );
           } else {
             assistantContent = await streamMockResponse(controller, conversation.character, content.trim());
           }
