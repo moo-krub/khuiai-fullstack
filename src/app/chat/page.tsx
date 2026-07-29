@@ -8,18 +8,63 @@ import Link from 'next/link';
 interface Message { id: string; role: string; content: string; createdAt: string; }
 interface Character { id: string; name: string; personality: string; background: string; greeting?: string | null; avatarUrl?: string | null; }
 
-const EMOJIS: Record<string, string> = {};
-let emojiCounter = 0;
 const EMOJI_LIST = ['🌸', '⚡', '🔮', '🌙', '✨', '💫', '🦋', '🌺', '🐉', '🦊'];
+
+/**
+ * Fallback badge for the handful of characters with no picture. Derived from the id
+ * so a character keeps the same emoji — an incrementing counter used to hand out
+ * whichever emoji came next, so it changed with load order.
+ */
 function getCharEmoji(id: string) {
-  if (!EMOJIS[id]) EMOJIS[id] = EMOJI_LIST[emojiCounter++ % EMOJI_LIST.length];
-  return EMOJIS[id];
+  let hash = 0;
+  for (let i = 0; i < id.length; i++) hash = (hash * 31 + id.charCodeAt(i)) % 1000003;
+  return EMOJI_LIST[hash % EMOJI_LIST.length];
+}
+
+/**
+ * The character's picture, matching what the discover cards show. This page used to
+ * render only the emoji badge and never touched avatarUrl, so every character
+ * appeared as an anonymous gradient circle once you opened the chat.
+ */
+function CharacterAvatar({
+  character,
+  size,
+  className = '',
+}: {
+  character: Pick<Character, 'id' | 'name' | 'avatarUrl'>;
+  size: number;
+  className?: string;
+}) {
+  const [failed, setFailed] = useState(false);
+  const box = { width: size, height: size };
+
+  if (character.avatarUrl && !failed) {
+    return (
+      <img
+        src={character.avatarUrl}
+        alt={character.name}
+        style={box}
+        draggable={false}
+        onError={() => setFailed(true)}
+        className={`rounded-full object-cover bg-zinc-800 shadow-lg flex-shrink-0 ${className}`}
+      />
+    );
+  }
+
+  return (
+    <div
+      style={{ ...box, fontSize: Math.round(size * 0.5) }}
+      className={`rounded-full bg-gradient-to-br from-purple-500 to-pink-500 flex items-center justify-center shadow-lg flex-shrink-0 ${className}`}
+    >
+      {getCharEmoji(character.id)}
+    </div>
+  );
 }
 
 function ChatContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
-  const { user, token } = useAuth();
+  const { user, token, isLoading: authLoading } = useAuth();
   const [character, setCharacter] = useState<Character | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [conversationId, setConversationId] = useState<string | null>(null);
@@ -34,6 +79,10 @@ function ChatContent() {
 
   useEffect(() => {
     if (!charId) { router.push('/discover'); return; }
+    // The provider restores the token from localStorage in its own effect, so on the
+    // first pass token is still null even for a signed-in user. Deciding here before
+    // that settles bounced people straight back to the login page.
+    if (authLoading) return;
     if (!token) { router.push(`/login`); return; }
 
     const headers = { Authorization: `Bearer ${token}` };
@@ -50,7 +99,7 @@ function ChatContent() {
       if (Array.isArray(msgs)) setMessages(msgs);
     }).catch(console.error)
       .finally(() => setLoading(false));
-  }, [charId, token]);
+  }, [charId, token, authLoading]);
 
   async function sendMessage(e: React.FormEvent) {
     e.preventDefault();
@@ -90,7 +139,7 @@ function ChatContent() {
     finally { setStreaming(false); setStreamingText(''); }
   }
 
-  if (loading) return (
+  if (authLoading || loading) return (
     <div className="min-h-screen bg-zinc-950 flex items-center justify-center">
       <Loader2 className="w-8 h-8 text-purple-400 animate-spin" />
     </div>
@@ -105,9 +154,7 @@ function ChatContent() {
         </Link>
         {character && (
           <>
-            <div className="w-10 h-10 rounded-full bg-gradient-to-br from-purple-500 to-pink-500 flex items-center justify-center text-xl shadow-lg">
-              {getCharEmoji(character.id)}
-            </div>
+            <CharacterAvatar character={character} size={40} />
             <div>
               <h2 className="font-semibold font-athiti text-white">{character.name}</h2>
               <p className="text-xs text-zinc-400 font-athiti truncate max-w-48">{character.personality.slice(0, 50)}</p>
@@ -121,9 +168,7 @@ function ChatContent() {
       <div className="flex-1 overflow-y-auto px-4 py-6 space-y-4 max-w-3xl mx-auto w-full">
         {messages.length === 0 && character && (
           <div className="text-center py-8">
-            <div className="w-16 h-16 rounded-full bg-gradient-to-br from-purple-500 to-pink-500 flex items-center justify-center text-3xl mx-auto mb-3 shadow-xl">
-              {getCharEmoji(character.id)}
-            </div>
+            <CharacterAvatar character={character} size={64} className="mx-auto mb-3" />
             <p className="text-zinc-300 font-athiti text-lg font-semibold mb-1">{character.name}</p>
             <p className="text-zinc-500 font-athiti text-sm">{character.greeting || `สวัสดีครับ/ค่ะ! ฉันคือ${character.name} ยินดีที่ได้รู้จักนะ ✨`}</p>
           </div>
@@ -131,9 +176,7 @@ function ChatContent() {
         {messages.map(msg => (
           <div key={msg.id} className={`flex ${msg.role === 'USER' ? 'justify-end' : 'justify-start'}`}>
             {msg.role !== 'USER' && character && (
-              <div className="w-8 h-8 rounded-full bg-gradient-to-br from-purple-500 to-pink-500 flex items-center justify-center text-sm mr-2 flex-shrink-0 mt-1 shadow">
-                {getCharEmoji(character.id)}
-              </div>
+              <CharacterAvatar character={character} size={32} className="mr-2 mt-1" />
             )}
             <div className={`max-w-xs md:max-w-md lg:max-w-lg rounded-2xl px-4 py-3 ${
               msg.role === 'USER'
@@ -146,9 +189,7 @@ function ChatContent() {
         ))}
         {streaming && streamingText && (
           <div className="flex justify-start">
-            <div className="w-8 h-8 rounded-full bg-gradient-to-br from-purple-500 to-pink-500 flex items-center justify-center text-sm mr-2 flex-shrink-0 mt-1 shadow">
-              {character ? getCharEmoji(character.id) : '✨'}
-            </div>
+            {character && <CharacterAvatar character={character} size={32} className="mr-2 mt-1" />}
             <div className="max-w-xs md:max-w-md lg:max-w-lg bg-zinc-800 rounded-2xl rounded-bl-sm px-4 py-3">
               <p className="text-sm font-athiti leading-relaxed whitespace-pre-wrap text-zinc-100">{streamingText}<span className="animate-pulse">▍</span></p>
             </div>
