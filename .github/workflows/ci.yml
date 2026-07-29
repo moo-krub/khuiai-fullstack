@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    env:
+      # A throwaway database per run: the suite writes real rows, so it must never
+      # point at anything shared. Long enough to satisfy the production secret check.
+      DATABASE_URL: file:./ci.db
+      JWT_SECRET: ci-only-secret-not-used-anywhere-else-000000
+      NODE_ENV: development
+      TEST_BASE_URL: http://localhost:3000
+      # No AI key on CI. The chat route falls back to the Thai mock streamer, which
+      # keeps the SSE contract identical without spending the shared daily quota.
+      AI_MODEL: ci-mock
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+
+      - name: Apply migrations
+        run: npx prisma migrate deploy
+
+      - name: Seed
+        run: |
+          npm run db:seed
+          npm run db:seed:site
+          npm run db:seed:characters
+
+      - name: Typecheck
+        run: npx tsc --noEmit
+
+      - name: Build
+        run: npm run build
+
+      - name: Start server
+        run: |
+          npm run dev > dev.log 2>&1 &
+          for i in $(seq 1 60); do
+            if grep -q "Ready in" dev.log; then exit 0; fi
+            if grep -qE "^ *⨯|Error:" dev.log; then cat dev.log; exit 1; fi
+            sleep 2
+          done
+          echo "server did not become ready"; cat dev.log; exit 1
+
+      - name: E2E suite
+        run: npm test
+
+      - name: Verify the prompt sent to the model
+        run: node scripts/verify-ai-context.mjs
+
+      - name: Verify rate limiting
+        run: node scripts/verify-rate-limit.mjs
+
+      - name: Stress the coin economy
+        run: STRESS_ROUNDS=3 node scripts/stress-economy.mjs
+
+      - name: Server log on failure
+        if: failure()
+        run: tail -200 dev.log || true
