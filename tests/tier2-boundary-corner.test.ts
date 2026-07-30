@@ -1054,6 +1054,106 @@ export function registerTier2Tests() {
       );
     });
 
+    test('7.9 Comments thread one level deep and count a like once', async () => {
+      const owner = await freshUser('commentowner');
+      const charId = await publicCharacterOf(owner);
+      const reader = await freshUser('commentreader');
+
+      const rootRes = await reader.post(`/api/characters/${charId}/comments`, { body: 'เขียนดีมาก' });
+      await assertStatus(rootRes, 201);
+      const root = (await reader.json(rootRes)).comment;
+
+      const replyRes = await reader.post(`/api/characters/${charId}/comments`, {
+        body: 'เห็นด้วย',
+        parent_id: root.id,
+      });
+      await assertStatus(replyRes, 201);
+      const reply = (await reader.json(replyRes)).comment;
+      assertEquals(reply.parentId, root.id);
+
+      // Replying to a reply attaches to the same root rather than nesting further: an
+      // unbounded tree needs its own pagination and moderation story.
+      const nestedRes = await reader.post(`/api/characters/${charId}/comments`, {
+        body: 'ตอบซ้อน',
+        parent_id: reply.id,
+      });
+      await assertStatus(nestedRes, 201);
+      assertEquals((await reader.json(nestedRes)).comment.parentId, root.id);
+
+      // Liking twice must not move the counter twice.
+      await assertStatus(await reader.post(`/api/comments/${root.id}/like`), 200);
+      const second = await reader.post(`/api/comments/${root.id}/like`);
+      await assertStatus(second, 200);
+      assertEquals((await reader.json(second)).likeCount, 1);
+
+      const unliked = await reader.delete(`/api/comments/${root.id}/like`);
+      await assertStatus(unliked, 200);
+      assertEquals((await reader.json(unliked)).likeCount, 0);
+
+      const listed = await reader.json(await reader.get(`/api/characters/${charId}/comments`));
+      const listedRoot = listed.comments.find((c: any) => c.id === root.id);
+      assertOk(listedRoot, 'the comment must be listed');
+      assertEquals(listedRoot.replies.length, 2, 'both replies sit under the root');
+      assertEquals(listedRoot.isMine, true);
+    });
+
+    test('7.10 Concurrent likes on one comment count once', async () => {
+      const owner = await freshUser('clikeowner');
+      const charId = await publicCharacterOf(owner);
+      const reader = await freshUser('clikereader');
+
+      const root = (await reader.json(
+        await reader.post(`/api/characters/${charId}/comments`, { body: 'ทดสอบไลก์' })
+      )).comment;
+
+      await Promise.all(Array.from({ length: 6 }, () => reader.post(`/api/comments/${root.id}/like`)));
+
+      const listed = await reader.json(await reader.get(`/api/characters/${charId}/comments`));
+      const listedRoot = listed.comments.find((c: any) => c.id === root.id);
+      assertEquals(listedRoot.likeCount, 1, 'six concurrent likes are still one like');
+    });
+
+    test('7.11 Only the author or the character’s creator can remove a comment', async () => {
+      const owner = await freshUser('modowner');
+      const charId = await publicCharacterOf(owner);
+      const author = await freshUser('modauthor');
+      const stranger = await freshUser('modstranger');
+
+      const first = (await author.json(
+        await author.post(`/api/characters/${charId}/comments`, { body: 'คอมเมนต์ที่หนึ่ง' })
+      )).comment;
+
+      // A stranger may neither reword nor remove it.
+      await assertStatus(await stranger.patch(`/api/comments/${first.id}`, { body: 'แก้ของคนอื่น' }), 403);
+      await assertStatus(await stranger.delete(`/api/comments/${first.id}`), 403);
+
+      // The author may reword their own.
+      const edited = await author.patch(`/api/comments/${first.id}`, { body: 'แก้ไขแล้ว' });
+      await assertStatus(edited, 200);
+      assertEquals((await author.json(edited)).comment.body, 'แก้ไขแล้ว');
+
+      // The creator hosts the page, so they can clear something off it without waiting on
+      // a moderator.
+      const second = (await author.json(
+        await author.post(`/api/characters/${charId}/comments`, { body: 'คอมเมนต์ที่สอง' })
+      )).comment;
+      const byCreator = await owner.delete(`/api/comments/${second.id}`);
+      await assertStatus(byCreator, 200);
+      assertEquals((await owner.json(byCreator)).deletedBy, 'creator');
+
+      // Anonymous readers can read but not write.
+      const anonymous = new TestClient();
+      await assertStatus(await anonymous.get(`/api/characters/${charId}/comments`), 200);
+      await assertStatus(await anonymous.post(`/api/characters/${charId}/comments`, { body: 'ไม่ได้ล็อกอิน' }), 401);
+
+      // Validation.
+      await assertStatus(await author.post(`/api/characters/${charId}/comments`, { body: '   ' }), 400);
+      await assertStatus(
+        await author.post(`/api/characters/${charId}/comments`, { body: 'x', parent_id: 'does-not-exist' }),
+        404
+      );
+    });
+
     test('7.4 The report form and the API agree on the copyright field names', async () => {
       // The dialog posts snake_case, matching every other client payload in this app.
       // The route originally read only camelCase for these three, so a copyright claim

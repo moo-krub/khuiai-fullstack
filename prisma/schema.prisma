@@ -59,6 +59,8 @@ model User {
   questProgress      UserCharacterQuest[]
 
   @@map("users")
+  comments     Comment[]
+  commentLikes CommentLike[]
 }
 
 /// Character model for AI persona (both user-created and system featured characters)
@@ -121,6 +123,7 @@ model Character {
   @@index([creatorId])
   @@index([isPublic])
   @@map("characters")
+  comments      Comment[]
 }
 
 /// Extra pictures behind the main one — the detail header pages through them ("1/5").
@@ -519,4 +522,50 @@ model Universe {
 
   @@index([isPublic])
   @@map("universes")
+}
+
+/// Comments on a character's page. The report taxonomy already carries a COMMENT target
+/// type, so this is the surface it was written for.
+///
+/// `parentId` gives one level of replies. It is deliberately not a general tree: an
+/// unbounded thread needs its own moderation and pagination story, and a reply-to-a-reply
+/// reads the same as a reply in a list this short.
+model Comment {
+  id          String   @id @default(cuid())
+  characterId String   @map("character_id")
+  authorId    String   @map("author_id")
+  parentId    String?  @map("parent_id")
+  body        String
+  likeCount   Int      @default(0) @map("like_count")
+  /// Soft-hidden by moderation. The row stays so a reply keeps its parent and the
+  /// reporter can still see what they filed against.
+  hiddenAt    DateTime? @map("hidden_at")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  character Character      @relation(fields: [characterId], references: [id], onDelete: Cascade)
+  author    User           @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  parent    Comment?       @relation("CommentReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  replies   Comment[]      @relation("CommentReplies")
+  likes     CommentLike[]
+
+  @@index([characterId, createdAt])
+  @@index([parentId])
+  @@map("comments")
+}
+
+/// One like per person per comment, enforced by the unique index rather than by a
+/// read-then-write, which is how the mission rewards were double-collected.
+model CommentLike {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  commentId String   @map("comment_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  comment Comment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, commentId])
+  @@index([commentId])
+  @@map("comment_likes")
 }

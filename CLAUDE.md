@@ -165,6 +165,13 @@ creator profile, per-chat model) ครบแต่**ไม่มี component �
 (`src/components/character-card.tsx`) เพราะกล่องนี้คือที่อยู่ของ gallery / ภารกิจ / ไลก์ /
 บันทึก / รายงาน / ลิงก์ครีเอเตอร์ · `?new=1` บน `/chat` = ขอห้องใหม่ (ส่ง `newChat` ต่อให้ API)
 
+**คอมเมนต์** — `Comment` / `CommentLike` (migration `20260730175400_comments`)
+ลึกได้ **ชั้นเดียว** ตอบ reply จะถูกผูกกลับไปที่ root โดย route เอง (`parent.parentId ?? parent.id`)
+เพราะ tree ไม่จำกัดต้องมีเรื่อง pagination/moderation ของตัวเอง · ไลก์ใช้ unique index
+`(userId, commentId)` ใน transaction ไม่ใช่ read-then-write · ลบได้ทั้ง**เจ้าของคอมเมนต์**
+และ**เจ้าของตัวละคร** (เขาต้องรับผิดชอบหน้าตัวเอง ไม่ควรต้องรอ moderator) · `hiddenAt`
+คือซ่อนแบบ soft — แถวยังอยู่เพื่อให้ reply ไม่กำพร้าและคนรายงานยังเห็นสิ่งที่ตนรายงาน
+
 **มาร์กอัป roleplay** — ตัวละครเขียน `*บรรยาย*` กับ `"คำพูด"` (มีในข้อมูลจริง 223 greetings /
 80 messages) parser อยู่ที่ `src/lib/rp-markup.ts` รองรับ `/grad{}/` `/underline{}/` `[💭 ...]` ด้วย
 **marker ที่ยังไม่ปิดต้องปล่อยเป็นข้อความดิบ** ห้ามกินไปถึงท้าย string เพราะตอน stream

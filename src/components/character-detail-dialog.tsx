@@ -10,6 +10,7 @@ import { useAuth } from '@/lib/auth-context';
 import { loginWithNext } from '@/lib/next-path';
 import { compactNumber } from '@/lib/i18n';
 import { ReportDialog } from './report-dialog';
+import { CharacterComments } from './character-comments';
 
 interface DetailCharacter {
   id: string;
@@ -43,7 +44,7 @@ interface Quest {
   isCompleted: boolean;
 }
 
-type Tab = 'about' | 'quests' | 'cast';
+type Tab = 'about' | 'quests' | 'cast' | 'comments';
 
 /**
  * The character detail view the live site opens when you tap a card — the gallery, the
@@ -312,6 +313,9 @@ export function CharacterDetailDialog({ characterId, onClose }: { characterId: s
                   ตัวละครร่วม ({character.supportCast.length})
                 </TabButton>
               )}
+              <TabButton active={tab === 'comments'} onClick={() => setTab('comments')}>
+                คอมเมนต์
+              </TabButton>
             </div>
 
             <div className="pt-4">
@@ -378,6 +382,8 @@ export function CharacterDetailDialog({ characterId, onClose }: { characterId: s
                   )}
                 </div>
               )}
+
+              {tab === 'comments' && <CharacterComments characterId={characterId} />}
 
               {tab === 'cast' && (
                 <div className="grid grid-cols-2 gap-3">
