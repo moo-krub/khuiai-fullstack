@@ -79,6 +79,18 @@ export class TestClient {
     return this.request(path, { method: 'PATCH', body, headers });
   }
 
+  /**
+   * POST to a streaming endpoint and drain it. A chat turn is only finished once the
+   * stream closes — the assistant message is written in the stream's `finally` — so a test
+   * that reads the thread without draining first races the write.
+   */
+  public async postSSE(path: string, body?: any): Promise<{ status: number; text: string }> {
+    const response = await this.post(path, body);
+    if (!response.body) return { status: response.status, text: await response.text() };
+    const result = await TestClient.readSSEStream(response);
+    return { status: response.status, text: result.fullText };
+  }
+
   public async delete(path: string, headers?: Record<string, string>): Promise<Response> {
     return this.request(path, { method: 'DELETE', headers });
   }

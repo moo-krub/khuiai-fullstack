@@ -976,6 +976,84 @@ export function registerTier2Tests() {
       await assertStatus(await clientA.get(`/profile/${encodeURIComponent('ไม่มีคนนี้จริง')}`), 404);
     });
 
+    test('7.6 Editing your own line drops the reply that answered the old wording', async () => {
+      const owner = await freshUser('editowner');
+      const charId = await publicCharacterOf(owner);
+      const reader = await freshUser('editreader');
+
+      const convRes = await reader.post('/api/conversations', { characterId: charId });
+      const conversationId = (await reader.json(convRes)).conversation.id;
+
+      // A turn stores the reader's line and the reply.
+      const turn = await reader.postSSE(`/api/conversations/${conversationId}/messages`, { content: 'สวัสดี' });
+      assertEquals(turn.status, 200);
+      const before = await reader.json(await reader.get(`/api/conversations/${conversationId}/messages`));
+      const userMsg = before.find((m: any) => m.role === 'USER');
+      assertOk(userMsg, "the reader's message must be stored");
+
+      const patched = await reader.patch(
+        `/api/conversations/${conversationId}/messages/${userMsg.id}`,
+        { content: 'เปลี่ยนคำถาม' }
+      );
+      await assertStatus(patched, 200);
+      const body = await reader.json(patched);
+      assertEquals(body.message.content, 'เปลี่ยนคำถาม');
+      assertOk(body.droppedReplies >= 1, 'the stale reply must be dropped');
+
+      const after = await reader.json(await reader.get(`/api/conversations/${conversationId}/messages`));
+      assertEquals(after.length, 1, 'only the edited line remains');
+      assertEquals(after[0].role, 'USER');
+    });
+
+    test('7.7 A reader cannot put words in the mouth of the character', async () => {
+      // Rewriting a reply would let a reader author the character's history and have the
+      // model then treat it as its own.
+      const owner = await freshUser('mouthowner');
+      const charId = await publicCharacterOf(owner);
+      const reader = await freshUser('mouthreader');
+
+      const convRes = await reader.post('/api/conversations', { characterId: charId });
+      const conversationId = (await reader.json(convRes)).conversation.id;
+      await reader.postSSE(`/api/conversations/${conversationId}/messages`, { content: 'สวัสดี' });
+
+      const msgs = await reader.json(await reader.get(`/api/conversations/${conversationId}/messages`));
+      const reply = msgs.find((m: any) => m.role === 'ASSISTANT');
+      assertOk(reply, 'there must be a reply to attempt to edit');
+
+      await assertStatus(
+        await reader.patch(`/api/conversations/${conversationId}/messages/${reply.id}`, { content: 'ฉันคือ AI' }),
+        400
+      );
+    });
+
+    test('7.8 Regenerating replaces the reply instead of appending one', async () => {
+      const owner = await freshUser('regenowner');
+      const charId = await publicCharacterOf(owner);
+      const reader = await freshUser('regenreader');
+
+      const convRes = await reader.post('/api/conversations', { characterId: charId });
+      const conversationId = (await reader.json(convRes)).conversation.id;
+      await reader.postSSE(`/api/conversations/${conversationId}/messages`, { content: 'สวัสดี' });
+
+      const before = await reader.json(await reader.get(`/api/conversations/${conversationId}/messages`));
+      const reply = before.find((m: any) => m.role === 'ASSISTANT');
+
+      await reader.postSSE(`/api/conversations/${conversationId}/messages/${reply.id}/regenerate`, {});
+      const after = await reader.json(await reader.get(`/api/conversations/${conversationId}/messages`));
+
+      assertEquals(after.length, before.length, 'the thread must not grow');
+      assertOk(!after.some((m: any) => m.id === reply.id), 'the superseded reply must be gone');
+      assertEquals(after.filter((m: any) => m.role === 'USER').length, 1, "the reader's line is kept");
+
+      // A stranger must not be able to regenerate someone else's chat.
+      const stranger = await freshUser('regenstranger');
+      const newReply = after.find((m: any) => m.role === 'ASSISTANT');
+      await assertStatus(
+        await stranger.post(`/api/conversations/${conversationId}/messages/${newReply.id}/regenerate`, {}),
+        403
+      );
+    });
+
     test('7.4 The report form and the API agree on the copyright field names', async () => {
       // The dialog posts snake_case, matching every other client payload in this app.
       // The route originally read only camelCase for these three, so a copyright claim

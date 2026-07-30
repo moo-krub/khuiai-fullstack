@@ -4,6 +4,7 @@
  */
 
 import { runner } from './helpers/test-runner';
+import { registerRoleplayMarkupTests } from './unit-rp-markup.test';
 import { registerTier1Tests } from './tier1-feature-coverage.test';
 import { registerTier2Tests } from './tier2-boundary-corner.test';
 import { registerTier3Tests } from './tier3-cross-feature.test';
@@ -14,6 +15,9 @@ async function main() {
   console.log(`\x1b[34m[INFO] Target Test Server Base URL: ${baseUrl}\x1b[0m`);
 
   // Register all 4 test suites
+  // Pure-function cover runs first; it needs no server, so a failure here points at the
+  // parser rather than the environment.
+  registerRoleplayMarkupTests();
   registerTier1Tests();
   registerTier2Tests();
   registerTier3Tests();

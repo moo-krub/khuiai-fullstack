@@ -5,7 +5,11 @@ import { useAuth } from '@/lib/auth-context';
 import { loginWithNext } from '@/lib/next-path';
 import { RelationshipPanel } from '@/components/chat/relationship-panel';
 import { ReportDialog } from '@/components/report-dialog';
-import { Send, Loader2, ArrowLeft, Heart, Flag } from 'lucide-react';
+import { RoleplayText } from '@/components/chat/roleplay-text';
+import { MessageActions } from '@/components/chat/message-actions';
+import { spokenText } from '@/lib/rp-markup';
+import { speak, stopSpeaking } from '@/lib/speech';
+import { Send, Loader2, ArrowLeft, Flag } from 'lucide-react';
 import Link from 'next/link';
 
 interface Message { id: string; role: string; content: string; createdAt: string; }
@@ -78,6 +82,10 @@ function ChatContent() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const [likedIds, setLikedIds] = useState<Set<string>>(new Set());
   const [reporting, setReporting] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState('');
+  const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
   const charId = searchParams.get('character');
   // "แชทใหม่" on the detail dialog asks for a fresh room instead of reopening the last one.
   const wantsNewChat = searchParams.get('new') === '1';
@@ -184,6 +192,105 @@ function ChatContent() {
     }
   }
 
+  async function reloadMessages() {
+    if (!conversationId) return;
+    const fresh = await fetch(`/api/conversations/${conversationId}/messages`, {
+      headers: { Authorization: `Bearer ${token}` },
+    }).then(r => (r.ok ? r.json() : null)).catch(() => null);
+    if (Array.isArray(fresh)) {
+      setMessages(fresh);
+      setLikedIds(new Set(fresh.filter((m: any) => m.likedAt).map((m: any) => m.id)));
+    }
+  }
+
+  /** Shared by send and regenerate: both read the same SSE wire format. */
+  async function consumeStream(res: Response) {
+    if (!res.body) return '';
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let full = '';
+    let finished = false;
+    while (!finished) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        if (!line.startsWith('data: ')) continue;
+        const data = line.slice(6).trim();
+        if (data === '[DONE]') { finished = true; break; }
+        try { full += JSON.parse(data).content || ''; setStreamingText(full); } catch {}
+      }
+    }
+    return full;
+  }
+
+  async function regenerate(messageId: string) {
+    if (!conversationId || streaming) return;
+    stopSpeaking();
+    setSpeakingId(null);
+    setBusyId(messageId);
+    // Drop the old reply from view straight away, so the reader is not looking at the
+    // line being replaced while its replacement streams in underneath.
+    setMessages(prev => {
+      const at = prev.findIndex(m => m.id === messageId);
+      return at === -1 ? prev : prev.slice(0, at);
+    });
+    setStreaming(true);
+    setStreamingText('');
+    try {
+      const res = await fetch(`/api/conversations/${conversationId}/messages/${messageId}/regenerate`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) { await reloadMessages(); return; }
+      await consumeStream(res);
+    } catch (err) { console.error(err); }
+    finally {
+      setStreaming(false);
+      setStreamingText('');
+      setBusyId(null);
+      await reloadMessages();
+    }
+  }
+
+  async function saveEdit(messageId: string) {
+    const content = editDraft.trim();
+    if (!conversationId || !content) return;
+    setBusyId(messageId);
+    const res = await fetch(`/api/conversations/${conversationId}/messages/${messageId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ content }),
+    });
+    setBusyId(null);
+    setEditingId(null);
+    if (!res.ok) return;
+    // The edit dropped the reply that answered the old wording, so ask for a new one
+    // against the edited message itself — posting the text again would store a duplicate.
+    await reloadMessages();
+    setStreaming(true);
+    setStreamingText('');
+    try {
+      const stream = await fetch(`/api/conversations/${conversationId}/messages/${messageId}/regenerate`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (stream.ok) await consumeStream(stream);
+    } catch (err) { console.error(err); }
+    finally { setStreaming(false); setStreamingText(''); await reloadMessages(); }
+  }
+
+  function toggleSpeak(messageId: string, content: string) {
+    if (speakingId === messageId) { stopSpeaking(); setSpeakingId(null); return; }
+    // spokenText drops the markup and the inner thoughts — a thought is what the prose is
+    // withholding, so reading it aloud would give it away.
+    const ok = speak(spokenText(content), () => setSpeakingId(null));
+    setSpeakingId(ok ? messageId : null);
+  }
+
   if (authLoading || loading) return (
     <div className="min-h-screen bg-zinc-950 flex items-center justify-center">
       <Loader2 className="w-8 h-8 text-purple-400 animate-spin" />
@@ -226,7 +333,11 @@ function ChatContent() {
           <div className="text-center py-8">
             <CharacterAvatar character={character} size={64} className="mx-auto mb-3" />
             <p className="text-zinc-300 font-athiti text-lg font-semibold mb-1">{character.name}</p>
-            <p className="text-zinc-500 font-athiti text-sm">{character.greeting || `สวัสดีครับ/ค่ะ! ฉันคือ${character.name} ยินดีที่ได้รู้จักนะ ✨`}</p>
+            <p className="text-zinc-400 font-athiti text-sm">
+              {character.greeting
+                ? <RoleplayText text={character.greeting} />
+                : `สวัสดีครับ/ค่ะ! ฉันคือ${character.name} ยินดีที่ได้รู้จักนะ ✨`}
+            </p>
           </div>
         )}
         {messages.map(msg => (
@@ -235,25 +346,58 @@ function ChatContent() {
               <CharacterAvatar character={character} size={32} className="mr-2 mt-1" />
             )}
             <div className="group/msg flex items-end gap-1.5">
-              <div className={`max-w-xs md:max-w-md lg:max-w-lg rounded-2xl px-4 py-3 ${
-                msg.role === 'USER'
-                  ? 'bg-gradient-to-br from-purple-600 to-pink-600 text-white rounded-br-sm'
-                  : 'bg-zinc-800 text-zinc-100 rounded-bl-sm'
-              }`}>
-                <p className="text-sm font-athiti leading-relaxed whitespace-pre-wrap">{msg.content}</p>
-              </div>
-              {msg.role !== 'USER' && (
-                <button
-                  onClick={() => toggleMessageLike(msg.id)}
-                  aria-label={likedIds.has(msg.id) ? 'เลิกถูกใจข้อความนี้' : 'ถูกใจข้อความนี้'}
-                  className={`shrink-0 rounded-full p-1.5 transition-all ${
-                    likedIds.has(msg.id)
-                      ? 'text-pink-400'
-                      : 'text-zinc-600 opacity-0 hover:text-pink-400 group-hover/msg:opacity-100'
-                  }`}
-                >
-                  <Heart className={`h-3.5 w-3.5 ${likedIds.has(msg.id) ? 'fill-current' : ''}`} />
-                </button>
+              {editingId === msg.id ? (
+                <div className="w-full max-w-md rounded-2xl bg-zinc-800 p-3">
+                  <textarea
+                    value={editDraft}
+                    onChange={e => setEditDraft(e.target.value)}
+                    rows={3}
+                    autoFocus
+                    className="w-full resize-none rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 font-athiti text-sm text-white focus:border-purple-500/50 focus:outline-none"
+                  />
+                  <p className="mt-1 font-athiti text-[11px] text-zinc-500">
+                    แก้แล้วคำตอบเดิมจะถูกแทนที่ด้วยคำตอบใหม่
+                  </p>
+                  <div className="mt-2 flex gap-2">
+                    <button
+                      onClick={() => setEditingId(null)}
+                      className="flex-1 rounded-full border border-white/10 py-1.5 font-athiti text-xs text-zinc-300 hover:bg-white/5"
+                    >
+                      ยกเลิก
+                    </button>
+                    <button
+                      onClick={() => saveEdit(msg.id)}
+                      disabled={!editDraft.trim() || busyId === msg.id}
+                      className="flex-1 rounded-full bg-purple-600 py-1.5 font-athiti text-xs font-bold text-white hover:bg-purple-500 disabled:opacity-40"
+                    >
+                      {busyId === msg.id ? 'กำลังบันทึก...' : 'บันทึกและตอบใหม่'}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div className={`max-w-xs md:max-w-md lg:max-w-lg rounded-2xl px-4 py-3 ${
+                    msg.role === 'USER'
+                      ? 'bg-gradient-to-br from-purple-600 to-pink-600 text-white rounded-br-sm'
+                      : 'bg-zinc-800 text-zinc-100 rounded-bl-sm'
+                  }`}>
+                    {msg.role === 'USER'
+                      ? <p className="whitespace-pre-wrap font-athiti text-sm leading-relaxed">{msg.content}</p>
+                      : <RoleplayText text={msg.content} />}
+                  </div>
+                  <MessageActions
+                    role={msg.role}
+                    content={msg.content}
+                    liked={likedIds.has(msg.id)}
+                    speaking={speakingId === msg.id}
+                    busy={busyId === msg.id}
+                    disabled={streaming}
+                    onLike={() => toggleMessageLike(msg.id)}
+                    onRegenerate={() => regenerate(msg.id)}
+                    onEdit={() => { setEditingId(msg.id); setEditDraft(msg.content); }}
+                    onSpeak={() => toggleSpeak(msg.id, msg.content)}
+                  />
+                </>
               )}
             </div>
           </div>
@@ -262,7 +406,7 @@ function ChatContent() {
           <div className="flex justify-start">
             {character && <CharacterAvatar character={character} size={32} className="mr-2 mt-1" />}
             <div className="max-w-xs md:max-w-md lg:max-w-lg bg-zinc-800 rounded-2xl rounded-bl-sm px-4 py-3">
-              <p className="text-sm font-athiti leading-relaxed whitespace-pre-wrap text-zinc-100">{streamingText}<span className="animate-pulse">▍</span></p>
+              <RoleplayText text={streamingText} streaming />
             </div>
           </div>
         )}
