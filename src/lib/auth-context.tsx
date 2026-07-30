@@ -9,6 +9,14 @@ interface User {
   tier: string;
   coins: number;
   streakCount: number;
+  /**
+   * Reader preferences. GET /api/users/me already returns these; the chat reads them from
+   * here so a change on the profile page takes effect after refreshUser() without a
+   * separate request per chat.
+   */
+  readingMode?: boolean;
+  bannedWords?: string | null;
+  shortcuts?: string | null;
 }
 
 interface AuthContextType {

@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
+import { ReaderPreferences } from '@/components/reader-preferences';
 import { loginWithNext } from '@/lib/next-path';
 import { User, Flame, Coins, CheckCircle2, Circle, Gift, Loader2, LogOut } from 'lucide-react';
 
@@ -153,6 +154,10 @@ export default function ProfilePage() {
             ))}
             {missions.length === 0 && <p className="text-zinc-500 font-athiti text-sm text-center py-4">ไม่มีภารกิจในขณะนี้</p>}
           </div>
+        </div>
+
+        <div className="mt-6">
+          <ReaderPreferences />
         </div>
 
         {/* Signing out revokes the token server-side (tokenVersion), so it cannot be

@@ -82,6 +82,18 @@ type Dictionary = {
   goToBanner: (n: number) => string;
   bannerNav: string;
   notFound: string;
+  /** The combined sign-in / sign-up page at /{locale}/auth. */
+  authTitle: string;
+  authHeading: string;
+  authSubhead: string;
+  signUp: string;
+  emailLabel: string;
+  passwordLabel: string;
+  displayNameLabel: string;
+  authSwitchToSignUp: string;
+  authSwitchToSignIn: string;
+  authSubmitting: string;
+  authGenericError: string;
 };
 
 const th: Dictionary = {
@@ -109,6 +121,17 @@ const th: Dictionary = {
   goToBanner: n => `ไปที่แบนเนอร์ ${n}`,
   bannerNav: 'การนำทางแบนเนอร์',
   notFound: 'ไม่พบตัวละครนี้',
+  authTitle: 'เข้าสู่ระบบ / สมัครสมาชิก | Khui AI',
+  authHeading: 'เข้าสู่ Khui AI',
+  authSubhead: 'คุยกับตัวละคร AI ภาษาไทยได้ทันที',
+  signUp: 'สมัครสมาชิกฟรี',
+  emailLabel: 'อีเมล',
+  passwordLabel: 'รหัสผ่าน',
+  displayNameLabel: 'ชื่อที่ใช้แสดง',
+  authSwitchToSignUp: 'ยังไม่มีบัญชี? สมัครสมาชิกฟรี',
+  authSwitchToSignIn: 'มีบัญชีอยู่แล้ว? เข้าสู่ระบบ',
+  authSubmitting: 'กำลังดำเนินการ...',
+  authGenericError: 'ดำเนินการไม่สำเร็จ กรุณาลองอีกครั้ง',
 };
 
 const en: Dictionary = {
@@ -136,6 +159,17 @@ const en: Dictionary = {
   goToBanner: n => `Go to banner ${n}`,
   bannerNav: 'Banner navigation',
   notFound: 'Character not found',
+  authTitle: 'Sign in / Sign up | Khui AI',
+  authHeading: 'Welcome to Khui AI',
+  authSubhead: 'Start chatting with Thai AI characters right away.',
+  signUp: 'Sign up free',
+  emailLabel: 'Email',
+  passwordLabel: 'Password',
+  displayNameLabel: 'Display name',
+  authSwitchToSignUp: 'No account yet? Sign up free',
+  authSwitchToSignIn: 'Already have an account? Sign in',
+  authSubmitting: 'Working...',
+  authGenericError: 'That did not work. Please try again.',
 };
 
 const DICTIONARIES: Partial<Record<Locale, Dictionary>> = { th, en };

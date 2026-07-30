@@ -10,7 +10,14 @@ export async function GET(request: Request) {
 
     const user = await db.user.findUnique({
       where: { id: authUser.userId },
-      select: { id: true, username: true, displayName: true, email: true, avatarUrl: true, tier: true, coins: true, streakCount: true, lastCheckin: true, createdAt: true },
+      select: {
+        id: true, username: true, displayName: true, email: true, avatarUrl: true,
+        tier: true, coins: true, streakCount: true, lastCheckin: true, createdAt: true,
+        // The client context is populated from here, and the chat reads the reader's
+        // preferences off it. Without these the settings saved on the profile page had no
+        // effect until a full reload picked them up from somewhere else.
+        readingMode: true, bannedWords: true, shortcuts: true,
+      },
     });
     if (!user) return NextResponse.json({ error: 'User not found' }, { status: 404 });
 

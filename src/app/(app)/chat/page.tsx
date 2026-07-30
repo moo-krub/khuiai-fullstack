@@ -9,6 +9,8 @@ import { RoleplayText } from '@/components/chat/roleplay-text';
 import { MessageActions } from '@/components/chat/message-actions';
 import { spokenText } from '@/lib/rp-markup';
 import { speak, stopSpeaking } from '@/lib/speech';
+import { parseShortcuts, parseBannedWords, containsBannedWord, type Shortcut } from '@/lib/preferences';
+import { HiddenReply } from '@/components/chat/hidden-reply';
 import { Send, Loader2, ArrowLeft, Flag } from 'lucide-react';
 import Link from 'next/link';
 
@@ -86,6 +88,11 @@ function ChatContent() {
   const [editDraft, setEditDraft] = useState('');
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  // Reader preferences. readingMode enlarges the prose, bannedWords hides a reply behind a
+  // tap rather than deleting it, and shortcuts fill the composer.
+  const readingMode = Boolean(user?.readingMode);
+  const bannedWords = parseBannedWords(user?.bannedWords);
+  const shortcuts: Shortcut[] = parseShortcuts(user?.shortcuts);
   const charId = searchParams.get('character');
   // "แชทใหม่" on the detail dialog asks for a fresh room instead of reopening the last one.
   const wantsNewChat = searchParams.get('new') === '1';
@@ -137,21 +144,9 @@ function ChatContent() {
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ content }),
       });
-      if (!res.body) return;
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let full = '';
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        const chunk = decoder.decode(value);
-        const lines = chunk.split('\n').filter(l => l.startsWith('data: '));
-        for (const line of lines) {
-          const data = line.slice(6);
-          if (data === '[DONE]') break;
-          try { full += JSON.parse(data).content || ''; setStreamingText(full); } catch {}
-        }
-      }
+      // Same reader as regenerate: stream-aware decoding plus a partial-line buffer, or a
+      // Thai character split across two chunks arrives corrupted.
+      const full = await consumeStream(res);
       if (full) {
         // Re-read the thread so both messages carry their real database ids; the optimistic
         // ids above are timestamps, and liking a reply needs the id the server assigned.
@@ -328,7 +323,7 @@ function ChatContent() {
       </div>
 
       {/* Messages */}
-      <div className="flex-1 overflow-y-auto px-4 py-6 space-y-4 max-w-3xl mx-auto w-full">
+      <div className={`flex-1 overflow-y-auto px-4 py-6 w-full mx-auto ${readingMode ? 'max-w-2xl space-y-6 text-[15px] leading-loose' : 'max-w-3xl space-y-4'}`}>
         {messages.length === 0 && character && (
           <div className="text-center py-8">
             <CharacterAvatar character={character} size={64} className="mx-auto mb-3" />
@@ -381,9 +376,15 @@ function ChatContent() {
                       ? 'bg-gradient-to-br from-purple-600 to-pink-600 text-white rounded-br-sm'
                       : 'bg-zinc-800 text-zinc-100 rounded-bl-sm'
                   }`}>
-                    {msg.role === 'USER'
-                      ? <p className="whitespace-pre-wrap font-athiti text-sm leading-relaxed">{msg.content}</p>
-                      : <RoleplayText text={msg.content} />}
+                    {msg.role === 'USER' ? (
+                      <p className="whitespace-pre-wrap font-athiti text-sm leading-relaxed">{msg.content}</p>
+                    ) : containsBannedWord(msg.content, bannedWords) ? (
+                      <HiddenReply>
+                        <RoleplayText text={msg.content} />
+                      </HiddenReply>
+                    ) : (
+                      <RoleplayText text={msg.content} />
+                    )}
                   </div>
                   <MessageActions
                     role={msg.role}
@@ -415,6 +416,20 @@ function ChatContent() {
 
       {/* Input */}
       <div className="bg-zinc-900/80 border-t border-white/10 backdrop-blur-sm px-4 py-4">
+        {shortcuts.length > 0 && (
+          <div className="mx-auto mb-2 flex max-w-3xl flex-wrap gap-1.5">
+            {shortcuts.map((s, i) => (
+              <button
+                key={i}
+                type="button"
+                onClick={() => setInput(prev => (prev ? `${prev} ${s.text}` : s.text))}
+                className="rounded-full border border-white/10 bg-zinc-800 px-3 py-1 font-athiti text-xs text-zinc-300 hover:border-white/25 hover:text-white"
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+        )}
         <form onSubmit={sendMessage} className="max-w-3xl mx-auto flex gap-3">
           <input
             type="text"
