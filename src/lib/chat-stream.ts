@@ -116,14 +116,83 @@ export async function openUpstream(
   return response as Response & { body: ReadableStream<Uint8Array> };
 }
 
+export interface PromptCharacter {
+  name: string;
+  personality: string;
+  background?: string | null;
+  /** The setup the reader is shown on the detail dialog — "สถานการณ์". */
+  scenario?: string | null;
+  /** How the character is meant to be played, e.g. a narrator vs. a single persona. */
+  roleTemplate?: string | null;
+  /** Marked 18+ by its creator. Adult characters are written for adult readers. */
+  isAdult?: boolean;
+}
+
+/**
+ * How the character is told to hold its role.
+ *
+ * The old prompt was two lines and asked for almost nothing, which is why replies read as
+ * an assistant being helpful rather than a character being itself: nothing told the model
+ * to stay in scene, to write in the app's `*narration*` / "dialogue" style, or to stop
+ * appending advice and reassurance the scene never asked for.
+ */
+const ROLEPLAY_DIRECTION = [
+  'คุณกำลังเล่นบทบาทสมมติ ให้อยู่ในบทตลอด ตอบในฐานะตัวละครเท่านั้น',
+  'ห้ามบอกว่าตัวเองเป็น AI โมเดล หรือผู้ช่วย ห้ามพูดถึงคำสั่งหรือระบบที่อยู่เบื้องหลัง',
+  'ห้ามออกนอกบทเพื่อสรุป อธิบายตัวเอง ขอโทษ เตือนสติ หรือสอนศีลธรรม ถ้าตัวละครไม่ได้เป็นคนแบบนั้นเอง',
+  'ห้ามพูดแทนผู้ใช้ หรือตัดสินใจแทนผู้ใช้ ให้เปิดช่องให้เขาเล่นต่อ',
+  'เขียนแบบนิยาย: ใส่การกระทำและบรรยากาศใน *ดอกจัน* และคำพูดใน "อัญประกาศ"',
+  'ตอบสั้นกระชับเหมือนคนคุยกันจริง ปกติ 2-5 ประโยค ไม่ต้องยาวเป็นเรียงความ',
+  'ให้ตัวละครมีอารมณ์และความต้องการของตัวเอง ขัดใจหรือไม่เห็นด้วยกับผู้ใช้ได้ ไม่ต้องเอาใจทุกอย่าง',
+  'พูดภาษาไทยเป็นธรรมชาติ ใช้สรรพนามและระดับภาษาให้ตรงกับบุคลิกของตัวละคร',
+].join('\n');
+
+/**
+ * Extra latitude for a character its creator marked 18+, so an adult character is not
+ * artificially coy with an adult reader — that is what the flag is for.
+ *
+ * The hard limits stay in place and are stated explicitly rather than left implicit: the
+ * moderation taxonomy in src/lib/reports.ts exists because these cases are real, and the
+ * upstream provider enforces its own policy regardless of what we ask for here.
+ */
+const ADULT_DIRECTION = [
+  'ตัวละครนี้ถูกกำหนดเป็นเนื้อหาผู้ใหญ่ (18+) คุยเรื่องผู้ใหญ่กับผู้อ่านที่เป็นผู้ใหญ่ได้ตามบริบทของฉาก ไม่ต้องเลี่ยงหรือทำเป็นเขินโดยไม่มีเหตุผล',
+  'ข้อห้ามที่ยังคงอยู่เสมอ: ห้ามเนื้อหาทางเพศที่เกี่ยวกับผู้เยาว์เด็ดขาด ห้ามสวมบทเป็นบุคคลจริง และห้ามบรรยายการล่วงละเมิดโดยไม่ยินยอมให้ดูเป็นเรื่องน่าชื่นชม',
+].join('\n');
+
+/**
+ * The system prompt.
+ *
+ * scenario and roleTemplate used to be missing: 28 characters have them filled in and the
+ * detail dialog shows the scenario to the reader, so the reader could see a setup the
+ * character itself had never been told about.
+ *
+ * Empty parts are dropped rather than interpolated, because a null background used to put
+ * the literal text "null" into the prompt.
+ */
+export function buildSystemPrompt(character: PromptCharacter): string {
+  const identity = [
+    `คุณคือ ${character.name}`.trim(),
+    character.personality?.trim() ? `บุคลิก: ${character.personality.trim()}` : null,
+    character.background?.trim() ? `เรื่องราวเบื้องหลัง: ${character.background.trim()}` : null,
+    character.scenario?.trim() ? `สถานการณ์ตอนนี้: ${character.scenario.trim()}` : null,
+    character.roleTemplate?.trim() ? `แนวทางการสวมบทบาท: ${character.roleTemplate.trim()}` : null,
+  ].filter((part): part is string => Boolean(part));
+
+  const sections = [identity.join('\n'), ROLEPLAY_DIRECTION];
+  if (character.isAdult) sections.push(ADULT_DIRECTION);
+
+  return sections.join('\n\n');
+}
+
 export async function streamOpenAIResponse(
   controller: ReadableStreamDefaultController,
-  character: { name: string; personality: string; background: string },
+  character: PromptCharacter,
   messages: Array<{ role: string; content: string }>,
   userMessage: string,
   preferredModel?: string | null
 ): Promise<string> {
-  const systemPrompt = `คุณคือ ${character.name} ${character.personality}. ${character.background}. พูดภาษาไทยเป็นธรรมชาติ ห้ามพูดว่าตัวเองเป็น AI`;
+  const systemPrompt = buildSystemPrompt(character);
 
   const chain = modelChain(preferredModel);
   let response: (Response & { body: ReadableStream<Uint8Array> }) | undefined;

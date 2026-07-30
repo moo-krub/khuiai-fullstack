@@ -165,6 +165,17 @@ creator profile, per-chat model) ครบแต่**ไม่มี component �
 (`src/components/character-card.tsx`) เพราะกล่องนี้คือที่อยู่ของ gallery / ภารกิจ / ไลก์ /
 บันทึก / รายงาน / ลิงก์ครีเอเตอร์ · `?new=1` บน `/chat` = ขอห้องใหม่ (ส่ง `newChat` ต่อให้ API)
 
+**System prompt** — `buildSystemPrompt()` ใน `src/lib/chat-stream.ts`
+ต้องส่ง **name / personality / background / scenario / roleTemplate** เข้าโมเดลให้ครบ
+(เคยพลาด: `scenario` กับ `roleTemplate` ไม่อยู่ใน prompt เลย ทั้งที่กล่องรายละเอียดโชว์
+"สถานการณ์" ให้ผู้อ่านเห็น → ผู้อ่านเห็นฉากที่ตัวละครไม่รู้เรื่อง) · ส่วนที่ว่างต้อง **drop**
+ไม่ใช่ interpolate ไม่งั้นคำว่า `null` หลุดเข้า prompt
+
+`ROLEPLAY_DIRECTION` คือตัวที่ทำให้ "อิน": คงบทตลอด ห้ามหลุดบอกว่าเป็น AI ห้ามเทศนา/สรุป
+ห้ามพูดแทนผู้ใช้ เขียนแบบ `*บรรยาย*` + `"คำพูด"` ตอบสั้น 2-5 ประโยค มีอารมณ์ของตัวเอง
+`ADULT_DIRECTION` เพิ่มให้เฉพาะตัวละคร `isAdult` และ**ระบุข้อห้ามไว้ตรงๆ** (ผู้เยาว์ /
+บุคคลจริง / ไม่ยินยอม) · ตัวกรองส่วนใหญ่อยู่ **ฝั่ง provider** prompt ปลดไม่ได้
+
 **คอมเมนต์** — `Comment` / `CommentLike` (migration `20260730175400_comments`)
 ลึกได้ **ชั้นเดียว** ตอบ reply จะถูกผูกกลับไปที่ root โดย route เอง (`parent.parentId ?? parent.id`)
 เพราะ tree ไม่จำกัดต้องมีเรื่อง pagination/moderation ของตัวเอง · ไลก์ใช้ unique index

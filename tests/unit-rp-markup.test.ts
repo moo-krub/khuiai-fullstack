@@ -6,6 +6,7 @@
 
 import { describe, test, assertOk, assertEquals } from './helpers/test-runner';
 import { parseRoleplay, plainText, spokenText } from '../src/lib/rp-markup';
+import { buildSystemPrompt } from '../src/lib/chat-stream';
 
 export function registerRoleplayMarkupTests() {
   describe('Unit - Roleplay markup', () => {
@@ -68,6 +69,58 @@ export function registerRoleplayMarkupTests() {
       const spoken = spokenText('*ยิ้ม* "สบายดีไหม" [💭 จริงๆ ไม่อยากเจอเลย]');
       assertOk(!spoken.includes('ไม่อยากเจอ'), 'the thought must not be spoken');
       assertOk(spoken.includes('สบายดีไหม'), 'the dialogue must be spoken');
+    });
+
+    test('M.9 The system prompt carries the scenario and the role guidance', async () => {
+      // These two were absent from the prompt while the detail dialog showed the scenario
+      // to the reader, so the reader could see a setup the character had never been told.
+      const prompt = buildSystemPrompt({
+        name: 'อลัน',
+        personality: 'กวน ปากจัด',
+        background: 'รูมเมทปี 4',
+        scenario: 'คืนหลังงานเลี้ยงรุ่น',
+        roleTemplate: 'เล่นเป็นสองคนสลับกัน',
+      });
+      assertOk(prompt.includes('อลัน'), 'the name must be present');
+      assertOk(prompt.includes('กวน ปากจัด'), 'the personality must be present');
+      assertOk(prompt.includes('รูมเมทปี 4'), 'the background must be present');
+      assertOk(prompt.includes('คืนหลังงานเลี้ยงรุ่น'), 'the scenario must reach the model');
+      assertOk(prompt.includes('เล่นเป็นสองคนสลับกัน'), 'the role guidance must reach the model');
+      assertOk(prompt.includes('ห้ามบอกว่าตัวเองเป็น AI'), 'the standing instruction must survive');
+      assertOk(prompt.includes('อยู่ในบทตลอด'), 'staying in character must be asked for');
+      assertOk(prompt.includes('*ดอกจัน*'), 'the app’s narration style must be asked for');
+    });
+
+    test('M.11 Adult latitude is opt-in per character, and the hard limits are explicit', async () => {
+      const base = { name: 'ก', personality: 'ข' };
+
+      const ordinary = buildSystemPrompt(base);
+      assertOk(!ordinary.includes('18+'), 'a character not marked adult gets no adult direction');
+
+      const adult = buildSystemPrompt({ ...base, isAdult: true });
+      assertOk(adult.includes('18+'), 'an adult character is not artificially coy');
+      // These stay stated rather than implicit; the moderation taxonomy exists because
+      // these cases are real, and the upstream provider enforces its own policy too.
+      assertOk(adult.includes('ผู้เยาว์'), 'the limit on minors must be explicit');
+      assertOk(adult.includes('บุคคลจริง'), 'the limit on real people must be explicit');
+      assertOk(adult.includes('ไม่ยินยอม'), 'the limit on non-consent must be explicit');
+    });
+
+    test('M.10 Missing parts are dropped, not interpolated as null', async () => {
+      // The template used to interpolate `${character.background}` unconditionally, which
+      // put the literal text "null" into the prompt for every character without one.
+      const prompt = buildSystemPrompt({
+        name: 'มะนาว',
+        personality: 'ใจดี',
+        background: null,
+        scenario: null,
+        roleTemplate: '   ',
+      });
+      assertOk(!prompt.includes('null'), 'no literal null may reach the model');
+      assertOk(!prompt.includes('undefined'), 'no literal undefined may reach the model');
+      assertOk(!prompt.includes('สถานการณ์ตอนนี้'), 'an absent scenario adds no empty heading');
+      assertOk(!prompt.includes('แนวทางการสวมบทบาท'), 'whitespace-only guidance is treated as absent');
+      assertOk(prompt.includes('มะนาว') && prompt.includes('ใจดี'), 'what exists is still present');
     });
 
     test('M.8 Ordinary text passes through untouched', async () => {
