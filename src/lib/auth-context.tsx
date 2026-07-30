@@ -24,7 +24,7 @@ interface AuthContextType {
   token: string | null;
   isLoading: boolean;
   login: (email: string, password: string) => Promise<{ success: boolean; error?: string }>;
-  register: (username: string, email: string, password: string) => Promise<{ success: boolean; error?: string }>;
+  register: (displayName: string, email: string, password: string) => Promise<{ success: boolean; error?: string }>;
   logout: () => void;
   refreshUser: () => Promise<void>;
 }
@@ -84,12 +84,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }
 
-  async function register(username: string, email: string, password: string) {
+  /**
+   * `displayName` is what the form labels "ชื่อที่ใช้แสดง", and it is sent as `name`.
+   *
+   * It used to be sent as `username`, which the API reads as a handle the user picked for
+   * themselves — so a taken handle came back as 409 and two people who typed the same
+   * display name could not both register. It also stored the raw text as the @handle,
+   * which is why seeded rows have handles like "สมชาย สายแชท" that need URL-encoding.
+   * Sending `name` lets the server allocate a free handle from the email instead.
+   */
+  async function register(displayName: string, email: string, password: string) {
     try {
       const res = await fetch('/api/auth/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, email, password }),
+        body: JSON.stringify({ name: displayName, email, password }),
       });
       const data = await res.json();
       if (!res.ok) return { success: false, error: data.error || 'Registration failed' };

@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import { useSiteContent } from '@/lib/use-site-content';
+import { CHAT_LIST_CHANGED } from '@/lib/chat-events';
 
 interface ChatItem {
   id: string;
@@ -33,6 +34,14 @@ export function Sidebar() {
     return () => clearInterval(t);
   }, [banners.sidebar.length]);
 
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  useEffect(() => {
+    function onChanged() { setRefreshKey((k) => k + 1); }
+    window.addEventListener(CHAT_LIST_CHANGED, onChanged);
+    return () => window.removeEventListener(CHAT_LIST_CHANGED, onChanged);
+  }, []);
+
   useEffect(() => {
     if (!user || !token) { setChats([]); return; }
     // Auth is Bearer-only, so without this header the request 401s and the list silently
@@ -51,7 +60,7 @@ export function Sidebar() {
         );
       })
       .catch(() => {});
-  }, [user, token, pathname]);
+  }, [user, token, pathname, refreshKey]);
 
   const visible = chats.filter((c) => c.title.toLowerCase().includes(query.toLowerCase()));
   const active = banners.sidebar[banner];

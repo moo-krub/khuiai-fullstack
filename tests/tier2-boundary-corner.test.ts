@@ -1054,6 +1054,49 @@ export function registerTier2Tests() {
       );
     });
 
+    test('7.12 Two people may share a display name, and handles stay URL-safe', async () => {
+      // The sign-up form labels its first field "ชื่อที่ใช้แสดง" but the client sent it as
+      // `username`, which the API reads as a handle the user chose — so the second person
+      // to type a common name got 409, and the raw text became their @handle. That is why
+      // seeded rows carry handles like "สมชาย สายแชท" that need URL-encoding to link to.
+      const stamp = Date.now();
+      const shared = 'สมชาย ใจดี';
+      const client = new TestClient();
+
+      const first = await client.post('/api/auth/register', {
+        name: shared,
+        email: `share_a_${stamp}@example.com`,
+        password: 'Password123!',
+      });
+      await assertStatus(first, [200, 201]);
+      const second = await client.post('/api/auth/register', {
+        name: shared,
+        email: `share_b_${stamp}@example.com`,
+        password: 'Password123!',
+      });
+      await assertStatus(second, [200, 201]);
+
+      const a = (await client.json(first)).user;
+      const b = (await client.json(second)).user;
+      assertEquals(a.displayName, shared);
+      assertEquals(b.displayName, shared);
+      assertOk(a.username !== b.username, 'the two must not share a handle');
+      for (const handle of [a.username, b.username]) {
+        assertOk(/^[a-z0-9_.-]+$/.test(handle), `handle ${handle} must be URL-safe`);
+      }
+
+      // An explicitly chosen handle still conflicts, which is the correct behaviour for a
+      // handle someone actually picked.
+      await assertStatus(
+        await client.post('/api/auth/register', {
+          username: a.username,
+          email: `share_c_${stamp}@example.com`,
+          password: 'Password123!',
+        }),
+        409
+      );
+    });
+
     test('7.9 Comments thread one level deep and count a like once', async () => {
       const owner = await freshUser('commentowner');
       const charId = await publicCharacterOf(owner);

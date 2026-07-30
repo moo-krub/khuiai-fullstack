@@ -11,6 +11,7 @@ import { spokenText } from '@/lib/rp-markup';
 import { speak, stopSpeaking } from '@/lib/speech';
 import { parseShortcuts, parseBannedWords, containsBannedWord, type Shortcut } from '@/lib/preferences';
 import { HiddenReply } from '@/components/chat/hidden-reply';
+import { notifyChatListChanged } from '@/lib/chat-events';
 import { Send, Loader2, ArrowLeft, Flag } from 'lucide-react';
 import Link from 'next/link';
 
@@ -117,6 +118,8 @@ function ChatContent() {
       if (charData.character) setCharacter(charData.character);
       if (convData.conversation) {
         setConversationId(convData.conversation.id);
+        // A brand new room did not exist when the sidebar last loaded.
+        notifyChatListChanged();
         return fetch(`/api/conversations/${convData.conversation.id}/messages`, { headers });
       }
     }).then(r => r?.json()).then(msgs => {

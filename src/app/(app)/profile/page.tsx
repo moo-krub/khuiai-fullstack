@@ -18,7 +18,7 @@ const TIER_COLORS: Record<string, string> = {
 };
 
 export default function ProfilePage() {
-  const { user, token, refreshUser, logout } = useAuth();
+  const { user, token, isLoading: authLoading, refreshUser, logout } = useAuth();
   const router = useRouter();
   const [missions, setMissions] = useState<Mission[]>([]);
   const [checkinStatus, setCheckinStatus] = useState<{ checkedInToday: boolean; streakDay: number; nextCoins: number } | null>(null);
@@ -26,9 +26,14 @@ export default function ProfilePage() {
   const [checkinLoading, setCheckinLoading] = useState(false);
 
   useEffect(() => {
+    // The provider restores the token from localStorage in its own effect, so on the first
+    // pass it is still null even for someone signed in. Deciding before that settles sent
+    // signed-in readers to the login form while the topbar showed their coins — the same
+    // bug the chat page had.
+    if (authLoading) return;
     if (!token) { router.push(loginWithNext()); return; }
     fetchData();
-  }, [token]);
+  }, [token, authLoading]);
 
   async function fetchData() {
     const headers = { Authorization: `Bearer ${token}` };
