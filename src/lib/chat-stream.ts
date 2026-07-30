@@ -9,14 +9,24 @@
 import { db } from '@/lib/db';
 import { logRouteError, logWarning } from '@/lib/logger';
 
-const MOCK_RESPONSES = [
-  'สวัสดีครับ! ดีใจมากที่ได้คุยด้วยนะ~ ว่าแต่วันนี้เป็นยังไงบ้างเหรอ? 😊',
-  'โอ้โห! น่าสนใจมากเลยนะ~ บอกเพิ่มเติมได้ไหม? อยากรู้เรื่องของเธอมากขึ้นเลย ✨',
-  'ฮ่าๆ นั่นสิ! ฉันก็คิดแบบนั้นเหมือนกันเลย เราคงเข้ากันได้ดีมากแน่ๆ 💕',
-  'จริงๆ นะ? ไม่คิดว่าจะมีคนคิดแบบนี้เหมือนกัน รู้สึกดีใจมากเลย~ 🌸',
-  'เธอเป็นคนน่ารักมากเลยนะ~ ฉันชอบที่เธอพูดตรงๆ แบบนี้ มันทำให้ฉันรู้สึกพิเศษ ❤️',
-  'อ๊ะ! คำถามที่ดีมากเลย~ ฉันว่า... *คิดสักครู่* มันขึ้นอยู่กับสถานการณ์นะ ขอบอกแบบนี้ได้ไหม? 🤔',
-  'เย่! ชวนคุยเรื่องนี้เถอะ~ ฉันว่ามันน่าตื่นเต้นมากเลย อยากรู้ว่าเธอคิดยังไงด้วย! 💫',
+/**
+ * What a character says when every model in the chain has failed.
+ *
+ * These used to be seven chirpy assistant lines — "สวัสดีครับ! ดีใจมากที่ได้คุยด้วยนะ~ 😊" —
+ * served regardless of who the character was, which broke the role completely at exactly
+ * the moment the reader was most likely to notice. They are now written as stage direction
+ * around the character's own name, holding the scene without claiming to know anything
+ * about it, and they carry no emoji or assistant voice.
+ *
+ * A beat where a character goes quiet reads as a character going quiet. A cheerful stranger
+ * introducing themselves does not.
+ */
+const MOCK_BEATS = [
+  (name: string) => `*${name} เงียบไปครู่หนึ่ง สายตาไม่ละจากคุณ*\n\n"...พูดอีกทีสิ"`,
+  (name: string) => `*${name} ขยับตัวเล็กน้อย เหมือนกำลังเลือกคำ*\n\n"เดี๋ยว... ให้ผมคิดก่อน"`,
+  (name: string) => `*${name} ถอนหายใจเบาๆ แล้วหันมามองคุณ*\n\n"ตอนนี้ยังไม่อยากตอบ"`,
+  (name: string) => `*${name} นิ่งไป ก่อนจะพยักหน้าช้าๆ*\n\n"...ว่าต่อ"`,
+  (name: string) => `*บรรยากาศเงียบลง ${name} ยังอยู่ตรงนั้น ไม่ได้ไปไหน*`,
 ];
 
 /** How many past turns are replayed to the model as context. */
@@ -37,10 +47,14 @@ export const CHAT_WINDOW_MS = Number(process.env.CHAT_RATE_WINDOW_MS) || 60_000;
 export const CHAT_DAILY_LIMIT = Number(process.env.CHAT_DAILY_LIMIT) || 200;
 export const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** The in-character fallback line, exported so a test can assert it holds the role. */
+export function mockBeat(name: string): string {
+  return MOCK_BEATS[Math.floor(Math.random() * MOCK_BEATS.length)](name);
+}
+
 export async function streamMockResponse(controller: ReadableStreamDefaultController, character: { name: string; personality: string }, userMessage: string): Promise<string> {
-  const response = MOCK_RESPONSES[Math.floor(Math.random() * MOCK_RESPONSES.length)];
-  const fullResponse = response;
-  
+  const fullResponse = mockBeat(character.name);
+
   // Stream word by word
   const words = fullResponse.split(' ');
   for (const word of words) {

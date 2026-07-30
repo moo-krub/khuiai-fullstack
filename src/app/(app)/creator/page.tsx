@@ -15,7 +15,7 @@ import {
 
 const DRAFT_KEY = 'khuiai:character-draft';
 
-const LIMITS = { name: 40, tagline: 100, description: 6000, bio: 8000, greeting: 2000 };
+const LIMITS = { name: 40, tagline: 100, description: 6000, bio: 8000, greeting: 2000, scenario: 2000, roleTemplate: 1000 };
 
 const SECTIONS = [
   { id: 'identity', label: 'ตัวตน', desc: 'ชื่อ คำโปรย รูป', icon: UserRound },
@@ -28,11 +28,16 @@ const SECTIONS = [
 interface Draft {
   name: string; tagline: string; description: string; bio: string; greeting: string;
   avatarUrl: string; tags: string[]; badges: string[]; isExclusive: boolean; isPublic: boolean;
+  /** Both reach the model's system prompt; neither was collectable before. */
+  scenario: string; roleTemplate: string;
+  /** Unlocks the adult direction in the system prompt. */
+  isAdult: boolean;
 }
 
 const EMPTY: Draft = {
   name: '', tagline: '', description: '', bio: '', greeting: '',
   avatarUrl: '', tags: [], badges: [], isExclusive: false, isPublic: true,
+  scenario: '', roleTemplate: '', isAdult: false,
 };
 
 export default function CreatorPage() {
@@ -172,6 +177,9 @@ export default function CreatorPage() {
         badges: draft.badges.join(','),
         isExclusive: draft.isExclusive,
         isPublic: draft.isPublic,
+        scenario: draft.scenario || null,
+        roleTemplate: draft.roleTemplate || null,
+        isAdult: draft.isAdult,
       }),
     });
     const data = await res.json();
@@ -398,6 +406,28 @@ export default function CreatorPage() {
                 ]}
               />
             </Field>
+
+            <Field label="สถานการณ์ตอนนี้" hint="ฉากที่บทสนทนาเริ่มขึ้น — ส่งเข้าโมเดลด้วย ตัวละครจะรับรู้ฉากนี้">
+              <textarea
+                value={draft.scenario}
+                onChange={(e) => set('scenario', e.target.value)}
+                maxLength={LIMITS.scenario}
+                placeholder={'เราเป็นรูมเมทกัน คุณเพิ่งกลับห้องตอนตีสอง และเขายังไม่นอน'}
+                className={`${inputCls} h-28 resize-y`}
+              />
+              <Counter value={draft.scenario.length} max={LIMITS.scenario} />
+            </Field>
+
+            <Field label="แนวทางการสวมบทบาท" hint="บอกโมเดลว่าจะเล่นบทนี้ยังไง เช่น เล่นสองคนสลับกัน หรือเป็นผู้บรรยาย">
+              <textarea
+                value={draft.roleTemplate}
+                onChange={(e) => set('roleTemplate', e.target.value)}
+                maxLength={LIMITS.roleTemplate}
+                placeholder={'เล่นเป็นอลันและไทเปสลับกัน ระบุชื่อก่อนบทพูดทุกครั้ง'}
+                className={`${inputCls} h-24 resize-y`}
+              />
+              <Counter value={draft.roleTemplate.length} max={LIMITS.roleTemplate} />
+            </Field>
           </Card>
 
           {/* 4 ── tags */}
@@ -480,6 +510,16 @@ export default function CreatorPage() {
                 <span className="text-xs text-muted-foreground">ปิดไว้ถ้าอยากเก็บตัวละครนี้ไว้คุยคนเดียว</span>
               </span>
               <Toggle checked={draft.isPublic} onChange={(v) => set('isPublic', v)} label="เผยแพร่สู่สาธารณะ" />
+            </label>
+
+            <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-3 dark:border-[#2A2A2A] dark:bg-[#141414]">
+              <span className="flex flex-col gap-0.5">
+                <span className="text-sm font-medium leading-tight">เนื้อหาผู้ใหญ่ (18+)</span>
+                <span className="text-xs text-muted-foreground">
+                  ตัวละครจะคุยเรื่องผู้ใหญ่ตามบริบทของฉากได้ ไม่เลี่ยงโดยไม่มีเหตุผล
+                </span>
+              </span>
+              <Toggle checked={draft.isAdult} onChange={(v) => set('isAdult', v)} label="เนื้อหาผู้ใหญ่ 18+" />
             </label>
 
             <ul className="space-y-1.5 rounded-xl border bg-muted/20 p-3.5">

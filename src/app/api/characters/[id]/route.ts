@@ -66,6 +66,13 @@ export async function PUT(request: Request, { params }: { params: { id: string }
     const { name, personality, background, greeting, avatarUrl, avatar_url, isPublic, is_public } = body;
     const finalAvatar = avatarUrl !== undefined ? avatarUrl : avatar_url;
     const finalPublic = isPublic !== undefined ? isPublic : is_public;
+    // These three were accepted on create but not on edit, so a creator could never change
+    // them afterwards — including the 18+ mark, which is what unlocks the adult direction
+    // in the system prompt.
+    const rawAdult = body.isAdult ?? body.is_adult;
+    const finalAdult = typeof rawAdult === 'boolean' ? rawAdult : undefined;
+    const rawScenario = body.scenario;
+    const rawRoleTemplate = body.roleTemplate ?? body.role_template;
 
     const updated = await db.character.update({
       where: { id: params.id },
@@ -76,6 +83,9 @@ export async function PUT(request: Request, { params }: { params: { id: string }
         ...(greeting !== undefined && { greeting }),
         ...(finalAvatar !== undefined && { avatarUrl: finalAvatar }),
         ...(finalPublic !== undefined && { isPublic: finalPublic }),
+        ...(finalAdult !== undefined && { isAdult: finalAdult }),
+        ...(typeof rawScenario === 'string' && { scenario: rawScenario }),
+        ...(typeof rawRoleTemplate === 'string' && { roleTemplate: rawRoleTemplate }),
       },
     });
     return NextResponse.json({ character: updated, ...updated });

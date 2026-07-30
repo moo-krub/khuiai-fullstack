@@ -6,7 +6,7 @@
 
 import { describe, test, assertOk, assertEquals } from './helpers/test-runner';
 import { parseRoleplay, plainText, spokenText } from '../src/lib/rp-markup';
-import { buildSystemPrompt } from '../src/lib/chat-stream';
+import { buildSystemPrompt, mockBeat } from '../src/lib/chat-stream';
 
 export function registerRoleplayMarkupTests() {
   describe('Unit - Roleplay markup', () => {
@@ -121,6 +121,21 @@ export function registerRoleplayMarkupTests() {
       assertOk(!prompt.includes('สถานการณ์ตอนนี้'), 'an absent scenario adds no empty heading');
       assertOk(!prompt.includes('แนวทางการสวมบทบาท'), 'whitespace-only guidance is treated as absent');
       assertOk(prompt.includes('มะนาว') && prompt.includes('ใจดี'), 'what exists is still present');
+    });
+
+    test('M.12 The fallback line stays in character', async () => {
+      // When every model in the chain fails, the reply used to be one of seven chirpy
+      // assistant lines served regardless of who the character was — breaking the role at
+      // exactly the moment a reader is most likely to notice.
+      const emoji = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
+      for (let i = 0; i < 20; i++) {
+        const beat = mockBeat('ไทเป');
+        assertOk(beat.includes('ไทเป'), 'the fallback names the character');
+        assertOk(beat.includes('*'), 'it is written as stage direction');
+        assertOk(!/AI|ผู้ช่วย|assistant/i.test(beat), 'it never breaks the fourth wall');
+        assertOk(!emoji.test(beat), 'no assistant-voice emoji');
+        assertOk(!/ดีใจมากที่ได้คุย/.test(beat), 'not the old greeting script');
+      }
     });
 
     test('M.8 Ordinary text passes through untouched', async () => {
