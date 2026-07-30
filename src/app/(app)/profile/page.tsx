@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { loginWithNext } from '@/lib/next-path';
-import { User, Flame, Coins, CheckCircle2, Circle, Gift, Loader2 } from 'lucide-react';
+import { User, Flame, Coins, CheckCircle2, Circle, Gift, Loader2, LogOut } from 'lucide-react';
 
 interface Mission { id: string; title: string; description?: string; rewardCoins: number; category: string; isCompleted: boolean; }
 
@@ -17,7 +17,7 @@ const TIER_COLORS: Record<string, string> = {
 };
 
 export default function ProfilePage() {
-  const { user, token, refreshUser } = useAuth();
+  const { user, token, refreshUser, logout } = useAuth();
   const router = useRouter();
   const [missions, setMissions] = useState<Mission[]>([]);
   const [checkinStatus, setCheckinStatus] = useState<{ checkedInToday: boolean; streakDay: number; nextCoins: number } | null>(null);
@@ -154,6 +154,17 @@ export default function ProfilePage() {
             {missions.length === 0 && <p className="text-zinc-500 font-athiti text-sm text-center py-4">ไม่มีภารกิจในขณะนี้</p>}
           </div>
         </div>
+
+        {/* Signing out revokes the token server-side (tokenVersion), so it cannot be
+            replayed even if it was copied out of localStorage. There was no way to reach
+            that endpoint from the UI at all before this. */}
+        <button
+          onClick={() => { logout(); router.push('/'); }}
+          className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl border border-red-500/25 bg-red-500/5 py-3 font-athiti text-sm font-bold text-red-400 transition-colors hover:bg-red-500/10"
+        >
+          <LogOut className="h-4 w-4" />
+          ออกจากระบบ
+        </button>
       </div>
     </div>
   );

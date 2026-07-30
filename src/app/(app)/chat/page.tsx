@@ -3,7 +3,9 @@ import { useEffect, useRef, useState, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { loginWithNext } from '@/lib/next-path';
-import { Send, Loader2, ArrowLeft } from 'lucide-react';
+import { RelationshipPanel } from '@/components/chat/relationship-panel';
+import { ReportDialog } from '@/components/report-dialog';
+import { Send, Loader2, ArrowLeft, Heart, Flag } from 'lucide-react';
 import Link from 'next/link';
 
 interface Message { id: string; role: string; content: string; createdAt: string; }
@@ -74,7 +76,11 @@ function ChatContent() {
   const [streamingText, setStreamingText] = useState('');
   const [loading, setLoading] = useState(true);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const [likedIds, setLikedIds] = useState<Set<string>>(new Set());
+  const [reporting, setReporting] = useState(false);
   const charId = searchParams.get('character');
+  // "แชทใหม่" on the detail dialog asks for a fresh room instead of reopening the last one.
+  const wantsNewChat = searchParams.get('new') === '1';
 
   useEffect(() => { messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, streamingText]);
 
@@ -90,8 +96,8 @@ function ChatContent() {
 
     const headers = { Authorization: `Bearer ${token}` };
     Promise.all([
-      fetch(`/api/characters/${charId}`).then(r => r.json()),
-      fetch('/api/conversations', { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ characterId: charId }) }).then(r => r.json()),
+      fetch(`/api/characters/${charId}`, { headers }).then(r => r.json()),
+      fetch('/api/conversations', { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ characterId: charId, newChat: wantsNewChat }) }).then(r => r.json()),
     ]).then(([charData, convData]) => {
       if (charData.character) setCharacter(charData.character);
       if (convData.conversation) {
@@ -99,7 +105,10 @@ function ChatContent() {
         return fetch(`/api/conversations/${convData.conversation.id}/messages`, { headers });
       }
     }).then(r => r?.json()).then(msgs => {
-      if (Array.isArray(msgs)) setMessages(msgs);
+      if (Array.isArray(msgs)) {
+        setMessages(msgs);
+        setLikedIds(new Set(msgs.filter((m: any) => m.likedAt).map((m: any) => m.id)));
+      }
     }).catch(console.error)
       .finally(() => setLoading(false));
   }, [charId, token, authLoading]);
@@ -136,10 +145,43 @@ function ChatContent() {
         }
       }
       if (full) {
-        setMessages(prev => [...prev, { id: Date.now().toString(), role: 'ASSISTANT', content: full, createdAt: new Date().toISOString() }]);
+        // Re-read the thread so both messages carry their real database ids; the optimistic
+        // ids above are timestamps, and liking a reply needs the id the server assigned.
+        const fresh = await fetch(`/api/conversations/${conversationId}/messages`, {
+          headers: { Authorization: `Bearer ${token}` },
+        }).then(r => (r.ok ? r.json() : null)).catch(() => null);
+        if (Array.isArray(fresh)) {
+          setMessages(fresh);
+          setLikedIds(new Set(fresh.filter((m: any) => m.likedAt).map((m: any) => m.id)));
+        } else {
+          setMessages(prev => [...prev, { id: Date.now().toString(), role: 'ASSISTANT', content: full, createdAt: new Date().toISOString() }]);
+        }
       }
     } catch (err) { console.error(err); }
     finally { setStreaming(false); setStreamingText(''); }
+  }
+
+  async function toggleMessageLike(messageId: string) {
+    if (!conversationId) return;
+    const liked = likedIds.has(messageId);
+    // Optimistic, then reconciled: liking is idempotent server-side, so a double tap
+    // cannot double count.
+    setLikedIds(prev => {
+      const next = new Set(prev);
+      if (liked) next.delete(messageId); else next.add(messageId);
+      return next;
+    });
+    const res = await fetch(`/api/conversations/${conversationId}/messages/${messageId}/like`, {
+      method: liked ? 'DELETE' : 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) {
+      setLikedIds(prev => {
+        const next = new Set(prev);
+        if (liked) next.add(messageId); else next.delete(messageId);
+        return next;
+      });
+    }
   }
 
   if (authLoading || loading) return (
@@ -149,7 +191,8 @@ function ChatContent() {
   );
 
   return (
-    <div className="min-h-screen bg-zinc-950 flex flex-col">
+    <div className="flex h-screen bg-zinc-950">
+    <div className="flex min-w-0 flex-1 flex-col">
       {/* Header */}
       <div className="bg-zinc-900/80 border-b border-white/10 backdrop-blur-sm px-4 py-3 flex items-center gap-3">
         <Link href="/discover" className="p-2 rounded-full hover:bg-white/5 transition-colors text-zinc-400 hover:text-white">
@@ -165,6 +208,16 @@ function ChatContent() {
           </>
         )}
         {streaming && <div className="ml-auto flex items-center gap-2 text-xs text-purple-400 font-athiti"><div className="w-2 h-2 rounded-full bg-purple-400 animate-pulse" />กำลังพิมพ์...</div>}
+        {character && (
+          <button
+            onClick={() => setReporting(true)}
+            aria-label="รายงานตัวละคร"
+            title="รายงานตัวละคร"
+            className={`${streaming ? '' : 'ml-auto '}rounded-full p-2 text-zinc-500 transition-colors hover:bg-white/5 hover:text-white`}
+          >
+            <Flag className="h-4 w-4" />
+          </button>
+        )}
       </div>
 
       {/* Messages */}
@@ -181,12 +234,27 @@ function ChatContent() {
             {msg.role !== 'USER' && character && (
               <CharacterAvatar character={character} size={32} className="mr-2 mt-1" />
             )}
-            <div className={`max-w-xs md:max-w-md lg:max-w-lg rounded-2xl px-4 py-3 ${
-              msg.role === 'USER'
-                ? 'bg-gradient-to-br from-purple-600 to-pink-600 text-white rounded-br-sm'
-                : 'bg-zinc-800 text-zinc-100 rounded-bl-sm'
-            }`}>
-              <p className="text-sm font-athiti leading-relaxed whitespace-pre-wrap">{msg.content}</p>
+            <div className="group/msg flex items-end gap-1.5">
+              <div className={`max-w-xs md:max-w-md lg:max-w-lg rounded-2xl px-4 py-3 ${
+                msg.role === 'USER'
+                  ? 'bg-gradient-to-br from-purple-600 to-pink-600 text-white rounded-br-sm'
+                  : 'bg-zinc-800 text-zinc-100 rounded-bl-sm'
+              }`}>
+                <p className="text-sm font-athiti leading-relaxed whitespace-pre-wrap">{msg.content}</p>
+              </div>
+              {msg.role !== 'USER' && (
+                <button
+                  onClick={() => toggleMessageLike(msg.id)}
+                  aria-label={likedIds.has(msg.id) ? 'เลิกถูกใจข้อความนี้' : 'ถูกใจข้อความนี้'}
+                  className={`shrink-0 rounded-full p-1.5 transition-all ${
+                    likedIds.has(msg.id)
+                      ? 'text-pink-400'
+                      : 'text-zinc-600 opacity-0 hover:text-pink-400 group-hover/msg:opacity-100'
+                  }`}
+                >
+                  <Heart className={`h-3.5 w-3.5 ${likedIds.has(msg.id) ? 'fill-current' : ''}`} />
+                </button>
+              )}
             </div>
           </div>
         ))}
@@ -218,6 +286,24 @@ function ChatContent() {
           </button>
         </form>
       </div>
+    </div>
+
+      {conversationId && token && (
+        <RelationshipPanel
+          conversationId={conversationId}
+          token={token}
+          onArchived={() => router.push('/discover')}
+        />
+      )}
+
+      {reporting && character && (
+        <ReportDialog
+          targetType="CHARACTER"
+          targetId={character.id}
+          targetName={character.name}
+          onClose={() => setReporting(false)}
+        />
+      )}
     </div>
   );
 }

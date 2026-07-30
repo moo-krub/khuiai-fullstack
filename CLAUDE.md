@@ -157,6 +157,20 @@ route ใหม่ต้องรับทั้งสองแบบ — เค
 ในหน้า login/register** เพราะมันบังคับให้ต้องมี Suspense boundary ไม่งั้น `next build` พังตอน
 prerender (`dev` ไม่จับ — เจอตอน CI แดงเท่านั้น) ค่านี้ใช้แค่ใน submit handler จึงไม่ต้องใช้ hook
 
+**UI ต้องต่อกับ API จริง** — เคยพลาดหนัก: ทำ API + ตาราง (reports, quests, like, bookmark,
+creator profile, per-chat model) ครบแต่**ไม่มี component เรียกเลย** ผู้ใช้จึงไม่เห็นอะไรทั้งนั้น
+เช็คด้วยการ grep `/api/<ชื่อ>` ใน `src/components` + `src/app/**/*.tsx` ถ้าไม่เจอ = ยังไม่เสร็จ
+
+**กดการ์ดตัวละคร → เปิด `CharacterDetailDialog`** ไม่ใช่ลิงก์ตรงเข้า `/chat`
+(`src/components/character-card.tsx`) เพราะกล่องนี้คือที่อยู่ของ gallery / ภารกิจ / ไลก์ /
+บันทึก / รายงาน / ลิงก์ครีเอเตอร์ · `?new=1` บน `/chat` = ขอห้องใหม่ (ส่ง `newChat` ต่อให้ API)
+
+**อ่าน SSE ฝั่ง client ก็ต้อง `{ stream: true }` + buffer บรรทัดท้าย** เหมือนฝั่ง upstream
+ไม่ใช่แค่ในเซิร์ฟเวอร์ — `decoder.decode(value)` เปล่าๆ ทำภาษาไทยเพี้ยนตรงรอยต่อ chunk
+
+**รายละเอียดในรายงานไม่บังคับ** ยกเว้นหมวด `other` — หมวดอื่นบอกเรื่องอยู่แล้ว
+ถ้าบังคับให้พิมพ์อธิบายจะกลายเป็นแรงเสียดทานที่ทำให้คนไม่รายงานเนื้อหาที่ต้องรู้ที่สุด
+
 **คอลัมน์นับที่ตายแล้ว** — `User.characterCount` / `messageCount` / `chatCount` **ไม่มีใคร increment**
 อ่านได้ 0 ทุกแถว ห้ามเอาไปแสดงหรือส่งออก API — ให้ `count`/`aggregate` จากตาราง `Character` แทน
 

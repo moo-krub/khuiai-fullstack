@@ -402,9 +402,16 @@ export function registerTier2Tests() {
         await reporter.post('/api/reports', { target_type: 'PLANET', target_id: charId, category: 'spam', details: 'x' }),
         400
       );
+      // "other" says nothing by itself, so it must be explained.
       await assertStatus(
-        await reporter.post('/api/reports', { target_type: 'CHARACTER', target_id: charId, category: 'spam', details: '' }),
+        await reporter.post('/api/reports', { target_type: 'CHARACTER', target_id: charId, category: 'other', details: '' }),
         400
+      );
+      // Every other category is self-describing, and the report dialog presents the
+      // details box as optional. Requiring it would make the form's own primary path 400.
+      await assertStatus(
+        await reporter.post('/api/reports', { target_type: 'CHARACTER', target_id: charId, category: 'spam' }),
+        [200, 201]
       );
       // A report about something that does not exist keeps the queue about real content.
       await assertStatus(
@@ -967,6 +974,56 @@ export function registerTier2Tests() {
       await assertStatus(await clientA.get(`/api/creators/${encoded}`), 200);
       await assertStatus(await clientA.get(`/profile/${encoded}`), 200);
       await assertStatus(await clientA.get(`/profile/${encodeURIComponent('ไม่มีคนนี้จริง')}`), 404);
+    });
+
+    test('7.4 The report form and the API agree on the copyright field names', async () => {
+      // The dialog posts snake_case, matching every other client payload in this app.
+      // The route originally read only camelCase for these three, so a copyright claim
+      // filed from the UI arrived with its evidence silently dropped.
+      const reporter = await freshUser('copyrightreporter');
+      const owner = await freshUser('copyrightowner');
+      const charId = await publicCharacterOf(owner);
+
+      const res = await reporter.post('/api/reports', {
+        target_type: 'CHARACTER',
+        target_id: charId,
+        category: 'copyright',
+        work_title: 'นิยายของฉัน',
+        relationship: 'owner',
+        source_link: 'https://example.com/original',
+      });
+      await assertStatus(res, [200, 201]);
+
+      const mine = await reporter.json(await reporter.get('/api/reports'));
+      const filed = (Array.isArray(mine) ? mine : mine.reports).find((r: any) => r.targetId === charId);
+      assertOk(filed, 'the report must be readable back');
+      assertEquals(filed.workTitle, 'นิยายของฉัน');
+      assertEquals(filed.relationship, 'owner');
+      assertEquals(filed.sourceLink, 'https://example.com/original');
+    });
+
+    test('7.5 The chat panel can read everything it renders in one request', async () => {
+      // The panel shows the meters, the day count, the message count and the character
+      // it is with. If any of those stopped being served it would render blank rather
+      // than fail, so this pins the shape.
+      const owner = await freshUser('panelowner');
+      const charId = await publicCharacterOf(owner);
+      const reader = await freshUser('panelreader');
+
+      const convRes = await reader.post('/api/conversations', { characterId: charId });
+      const conversationId = (await reader.json(convRes)).conversation.id;
+
+      const res = await reader.get(`/api/conversations/${conversationId}`);
+      await assertStatus(res, 200);
+      const { conversation } = await reader.json(res);
+
+      for (const field of ['romance', 'intimacy', 'messageCount', 'daysChatting']) {
+        assertOk(typeof conversation[field] === 'number', `${field} must be a number`);
+      }
+      assertOk(typeof conversation.relationshipMode === 'boolean', 'relationshipMode must be a boolean');
+      assertOk(conversation.character?.name, 'the panel needs the character it is with');
+      assertOk('notes' in conversation, 'notes must be present, even when null');
+      assertOk('aiModel' in conversation, 'aiModel must be present, even when null');
     });
 
     test('7.3 A creator profile counts what is actually public, not a dead column', async () => {

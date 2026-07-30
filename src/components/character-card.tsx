@@ -1,6 +1,7 @@
 'use client';
-import Link from 'next/link';
+import { useState } from 'react';
 import { Tag } from 'lucide-react';
+import { CharacterDetailDialog } from './character-detail-dialog';
 
 export interface CharacterCardData {
   id: string;
@@ -52,11 +53,17 @@ export function CharacterCard({
 }) {
   const gradient = GRADIENTS[index % GRADIENTS.length];
   const badges = (character.badges ?? '').split(',').filter(Boolean);
+  // Tapping a card opens the detail view, the way the live site does; it used to link
+  // straight into /chat, which skipped the gallery, quests, like and report entirely.
+  const [open, setOpen] = useState(false);
 
   return (
-    <Link
-      href={`/chat?character=${character.id}`}
-      className="group flex w-full cursor-pointer flex-col transition-all duration-150 ease-out active:scale-[0.98]"
+    <>
+    <button
+      type="button"
+      onClick={() => setOpen(true)}
+      aria-haspopup="dialog"
+      className="group flex w-full cursor-pointer flex-col text-left transition-all duration-150 ease-out active:scale-[0.98]"
     >
       <div className="relative aspect-[160/213] w-full overflow-hidden rounded-2xl bg-[#1A1A2E]">
         {character.avatarUrl ? (
@@ -74,14 +81,12 @@ export function CharacterCard({
 
         {character.isExclusive && <ExclusiveBadge />}
 
-        <button
-          type="button"
-          onClick={(e) => e.preventDefault()}
-          aria-label="แท็ก"
-          className="absolute right-2 top-2 z-10 flex h-7 w-7 items-center justify-center rounded-full bg-black/50 hover:bg-black/70"
+        <span
+          aria-hidden="true"
+          className="absolute right-2 top-2 z-10 flex h-7 w-7 items-center justify-center rounded-full bg-black/50"
         >
           <Tag className="h-3 w-3 text-white" />
-        </button>
+        </span>
 
         <div className="absolute inset-x-0 bottom-0 flex items-center justify-between px-2 py-1.5">
           <div className="flex gap-1">
@@ -104,6 +109,8 @@ export function CharacterCard({
       <p className="mt-0.5 line-clamp-2 font-athiti text-xs text-gray-600 dark:text-slate-200 md:text-sm">
         {character.tagline || character.personality}
       </p>
-    </Link>
+    </button>
+    {open && <CharacterDetailDialog characterId={character.id} onClose={() => setOpen(false)} />}
+    </>
   );
 }

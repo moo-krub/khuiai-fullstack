@@ -36,6 +36,11 @@ export async function GET(request: Request) {
         category: true,
         imageReason: true,
         details: true,
+        // A copyright claim's evidence is part of the filing; without these the reporter
+        // could not see what they had actually submitted.
+        workTitle: true,
+        relationship: true,
+        sourceLink: true,
         status: true,
         createdAt: true,
       },
@@ -79,7 +84,13 @@ export async function POST(request: Request) {
         { status: 400 }
       );
     }
-    if (!details) return NextResponse.json({ error: 'details is required' }, { status: 400 });
+    // Every category except "other" already says what the complaint is, and demanding a
+    // written explanation on top of it is friction that suppresses reports of exactly the
+    // content a platform most needs to hear about. "other" carries no information on its
+    // own, so it still has to be explained.
+    if (category === 'other' && !details) {
+      return NextResponse.json({ error: 'details is required for the "other" category' }, { status: 400 });
+    }
     if (details.length > MAX_DETAILS) {
       return NextResponse.json({ error: `details must be ${MAX_DETAILS} characters or fewer` }, { status: 400 });
     }
@@ -110,9 +121,19 @@ export async function POST(request: Request) {
       details,
       imageReason: category === 'inappropriateImage' ? oneOf(IMAGE_REASONS, body.imageReason ?? body.image_reason) ?? null : null,
       // Only a copyright claim carries provenance; the other categories leave it null.
-      workTitle: category === 'copyright' ? (typeof body.workTitle === 'string' ? body.workTitle.trim() : null) : null,
+      workTitle:
+        category === 'copyright'
+          ? typeof (body.workTitle ?? body.work_title) === 'string'
+            ? (body.workTitle ?? body.work_title).trim()
+            : null
+          : null,
       relationship: category === 'copyright' ? oneOf(COPYRIGHT_RELATIONSHIPS, body.relationship) ?? null : null,
-      sourceLink: category === 'copyright' ? (typeof body.sourceLink === 'string' ? body.sourceLink.trim() : null) : null,
+      sourceLink:
+        category === 'copyright'
+          ? typeof (body.sourceLink ?? body.source_link) === 'string'
+            ? (body.sourceLink ?? body.source_link).trim()
+            : null
+          : null,
       contactType: oneOf(CONTACT_TYPES, body.contactType ?? body.contact_type) ?? null,
       contactValue: typeof (body.contactValue ?? body.contact_value) === 'string' ? (body.contactValue ?? body.contact_value).trim() : null,
     };
