@@ -49,3 +49,6 @@ prisma/*.db-shm
 
 prisma/backups/
 screens/
+# ...but the curated set used by README.md is tracked.
+!docs/screens/
+
