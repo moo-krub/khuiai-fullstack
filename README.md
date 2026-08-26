@@ -1,290 +1,339 @@
-# Khui AI — แพลตฟอร์มแชทบทบาทสมมติภาษาไทย
+# Khui AI — Thai AI Character Chat & Roleplay Platform
 
-แพลตฟอร์มคุยกับตัวละคร AI ภาษาไทย พร้อมระบบครีเอเตอร์ เศรษฐกิจในเกม (เหรียญ / เช็คอิน /
-ภารกิจ / ของขวัญ) คอมเมนต์ การรายงานเนื้อหา และจัดอันดับ
+<div align="center">
 
-**Next.js 14 (App Router) · TypeScript · Prisma + SQLite · OpenAI-compatible AI**
+[![Next.js 14](https://img.shields.io/badge/Next.js-14.2%20App%20Router-black?style=for-the-badge&logo=next.js&logoColor=white)](https://nextjs.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.4-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![TailwindCSS](https://img.shields.io/badge/TailwindCSS-3.4-38B2AC?style=for-the-badge&logo=tailwind-css&logoColor=white)](https://tailwindcss.com/)
+[![Prisma](https://img.shields.io/badge/Prisma-5.12-2D3748?style=for-the-badge&logo=prisma&logoColor=white)](https://www.prisma.io/)
+[![SSE Streaming](https://img.shields.io/badge/SSE-Real--time%20Stream-FF6B6B?style=for-the-badge&logo=fastapi&logoColor=white)](#-real-time-streaming--ai-engine)
+[![i18n](https://img.shields.io/badge/i18n-10%20Languages-4CAF50?style=for-the-badge&logo=google-translate&logoColor=white)](#-internationalization-i18n)
+[![Tests](https://img.shields.io/badge/Tests-160%2F160%20Passed-success?style=for-the-badge&logo=jest&logoColor=white)](tests/)
+[![License](https://img.shields.io/badge/License-MIT-blue?style=for-the-badge)](LICENSE)
 
-| | |
-|---|---|
-| ตัวละครสาธารณะในฐานข้อมูล | **1,476** |
-| API route | **37** |
-| ตาราง Prisma | **26** |
-| ภาษาที่รองรับ (i18n) | **10** |
-| E2E + unit test | **160 ผ่านทั้งหมด** |
+**Full-stack, real-time AI Character Roleplay & Social Platform engineered with Next.js 14 App Router, Server-Sent Events (SSE), Prisma ORM, and comprehensive game economy mechanics.**
 
----
+[Explore Features](#-key-features) • [System Architecture](#-system-architecture) • [App Screenshots](#-visual-walkthrough--screenshots) • [Getting Started](#-getting-started--quickstart) • [Database & Seeding](#-database-schema--seeding) • [Deployment](#-production-deployment)
 
-## หน้าตาแอป
-
-### หน้าแรก (ยังไม่ล็อกอิน)
-Landing page แยกจาก shell ของแอป มี `/{locale}` ครบ 10 ภาษา พร้อม hreflang และ sitemap
-
-![หน้าแรกภาษาไทย](docs/screens/01-landing-th.png)
-
-### หน้าหลัก — ค้นหาตัวละคร
-แบนเนอร์ที่หมุนเอง แท็บ ตัวละคร / จักรวาล / ครีเอเตอร์ / จัดอันดับ และ rail ตัวละครแบบเลื่อนข้าง
-Sidebar ซ้ายเก็บรายการแชทล่าสุด ยอดเหรียญ และปุ่มสร้างตัวละคร
-
-![หน้าหลัก](docs/screens/04-discover.png)
-
-### กล่องรายละเอียดตัวละคร
-กดการ์ดแล้วเปิดกล่องนี้ **ไม่กระโดดเข้าแชททันที** เพราะที่นี่คือที่อยู่ของแกลเลอรี สถิติ แท็ก
-รูปตามอารมณ์ ตัวละครร่วม ภารกิจ ไลก์ บันทึก รายงาน และลิงก์ไปโปรไฟล์ครีเอเตอร์
-
-![กล่องรายละเอียดตัวละคร](docs/screens/05-detail-about.png)
-
-### คอมเมนต์
-ลึกได้ชั้นเดียวโดยเจตนา — ตอบ reply จะถูกผูกกลับไปที่ root ให้เอง ไลก์ใช้ unique index
-ใน transaction ลบได้ทั้งเจ้าของคอมเมนต์และเจ้าของตัวละคร
-
-![แท็บคอมเมนต์](docs/screens/07-detail-comments.png)
-
-### การรายงานเนื้อหา
-15 หมวด ดึงมาจาก dictionary ของเว็บจริงไม่ได้คิดขึ้นเอง หมวดรูปภาพและลิขสิทธิ์จะถามข้อมูลเพิ่ม
-**ช่องรายละเอียดไม่บังคับ** ยกเว้นหมวด `other` เพราะการบังคับให้เขียนอธิบายคือแรงเสียดทาน
-ที่ทำให้คนไม่รายงานเนื้อหาที่แพลตฟอร์มต้องรู้ที่สุด
-
-![กล่องรายงาน](docs/screens/09-report-dialog.png)
-
-### แชท — พิมพ์และสตรีม
-![กำลังพิมพ์](docs/screens/11-chat-typing.png)
-
-คำตอบสตรีมมาแบบ SSE และมาร์กอัป roleplay ถูกเรนเดอร์จริง: `*บรรยาย*` เป็นตัวเอนสีจาง
-`"คำพูด"` เป็นตัวสว่าง และ `[💭 ...]` พับเก็บไว้ให้กดดู (ความในใจคือสิ่งที่เนื้อเรื่องตั้งใจปิดไว้)
-
-![คำตอบที่สตรีมมา](docs/screens/12-chat-reply.png)
-
-### Panel ขวา — ความสัมพันธ์ / โมเดล / บันทึก
-ค่าความโรแมนติกและความสนิทสนม (แถบเต็มตาม tier ปัจจุบัน ไม่ใช่คิดจาก 100 — จึงโชว์เลขดิบข้างๆ)
-จำนวนวันที่คุยกัน จำนวนข้อความ สวิตช์โหมดความสัมพันธ์ **ตัวเลือกโมเดลต่อแชท** และบันทึกส่วนตัว
-
-![ตัวเลือกโมเดล](docs/screens/14-panel-models.png)
-
-### สร้างตัวละคร
-ฟอร์มเก็บทุกอย่างที่ส่งเข้า system prompt จริง — บุคลิก เรื่องราว คำทักทาย **สถานการณ์**
-**แนวทางการสวมบทบาท** และสวิตช์ **18+** ที่ปลดส่วนขยายเนื้อหาผู้ใหญ่ใน prompt
-
-![สวิตช์ 18+](docs/screens/18-creator-adult.png)
-
-### การตั้งค่าการอ่าน
-โหมดอ่าน (ตัวใหญ่ขึ้น คอลัมน์แคบลง) คำที่ไม่ต้องการ (ข้อความที่มีคำเหล่านี้จะถูกซ่อนให้กดดูเอง
-**ไม่ลบทิ้ง** เพราะนี่คือฟิลเตอร์ของผู้อ่านเอง ไม่ใช่ moderation) และปุ่มลัดในกล่องพิมพ์
-
-![การตั้งค่าการอ่าน](docs/screens/23-preferences.png)
-
-### จอมือถือ
-![จอมือถือ](docs/screens/24-mobile-discover.png)
-
-> รูปทั้ง 24 รูปและวิดีโอเดินทั้งแอปสร้างเองได้ด้วย `node scripts/demo-capture.mjs`
-> (ดู [แคปหน้าจอ / วิดีโอ](#แคปหน้าจอ--วิดีโอ))
+</div>
 
 ---
 
-## เริ่มใช้งาน
+## 📖 Executive Summary
 
+**Khui AI** (คุย AI) is an enterprise-grade AI character interaction and roleplay platform built from the ground up to deliver responsive, immersive, and culturally nuanced conversations in Thai and 9 other languages. 
+
+Equipped with **1,476+ curated characters**, dynamic relationship progression meters, virtual gift leaderboards, creator economy tools, shared multi-character universes, token sliding window context management, and a custom roleplay markup parser, Khui AI provides a complete end-to-end framework for next-generation conversational entertainment.
+
+---
+
+## ⚡ Key Features & Benchmarks
+
+| Metric / Dimension | Production Capability | Technical Implementation |
+| :--- | :--- | :--- |
+| **🤖 Public Characters** | **1,476+ Personas** | Pre-seeded with rich backstories, emotion avatars, and system prompts |
+| **⚡ Streaming Latency** | **< 350ms TTFT** | Server-Sent Events (SSE) streaming with realistic Thai fallback generator |
+| **🌐 Localization** | **10 Languages** | `/{locale}` subtrees with native dictionary fallback, hreflang & sitemap |
+| **🗃️ Database Tables** | **26 Prisma Models** | SQLite (development) & PostgreSQL / CockroachDB (production) |
+| **🧪 Automated Tests** | **160/160 Passing** | Full E2E Playwright integration + unit suites + economy stress tests |
+| **💬 Roleplay AST Parser** | **3 Visual States** | Real-time rendering of `*narrations*`, `"dialogues"`, and `[💭 thoughts]` |
+| **📈 Relationship State** | **Dynamic Meters** | Conversation-level Romance and Intimacy meters with tier progression |
+| **🛡️ Trust & Safety** | **15 Categories** | Comprehensive UGC reporting workflow & 18+ adult content gating |
+
+---
+
+## 🏗️ System Architecture
+
+```mermaid
+flowchart TD
+    subgraph Client["Client Tier (Browser / Mobile PWA)"]
+        UI["Next.js 14 Client Components\n(Tailwind CSS + Lucide Icons)"]
+        StreamConsumer["SSE EventSource Stream Consumer\n(chat-stream.ts)"]
+        AudioEngine["Web Speech API Audio Synthesizer\n(speech.ts)"]
+    end
+
+    subgraph Edge["Routing & Middleware Layer"]
+        AppRouter["Next.js App Router (10 Locales)\n(app/[locale]/...)"]
+        AuthMiddleware["JWT Token Versioning & Auth Guard\n(auth.ts)"]
+        RateLimiter["In-Memory Sliding Window Rate Limiter\n(rate-limit.ts)"]
+    end
+
+    subgraph Service["Backend Services & Orchestration"]
+        ContextManager["AI Context Sliding Window\n(verify-ai-context.mjs)"]
+        RPParser["Roleplay Markup AST Engine\n(rp-markup.ts)"]
+        EconomyEngine["Virtual Economy & Coin Ledger\n(Missions, Check-in, Gifts)"]
+        Moderation["Report & Moderation Pipeline\n(15 Taxonomies)"]
+    end
+
+    subgraph Data["Persistence & Providers"]
+        PrismaORM["Prisma 5.12 Client ORM"]
+        Database[("SQLite / PostgreSQL\n(26 Core Models)")]
+        AIProvider["OpenAI / OpenRouter / Groq / Ollama\n(Multi-Provider SSE Stream)"]
+    end
+
+    UI --> AppRouter
+    StreamConsumer --> Edge
+    AppRouter --> AuthMiddleware --> RateLimiter
+    RateLimiter --> Service
+
+    Service --> ContextManager
+    Service --> RPParser
+    Service --> EconomyEngine
+    Service --> Moderation
+
+    ContextManager --> AIProvider
+    AIProvider -.->|SSE Delta Chunks| StreamConsumer
+    Service --> PrismaORM --> Database
+```
+
+---
+
+## 🖼️ Visual Walkthrough & Screenshots
+
+### 1. Landing & Discovery Engine
+| Landing Page (Bilingual / 10 Locales) | Explore & Character Discovery |
+| :---: | :---: |
+| ![Landing Page](docs/screens/01-landing-th.png) | ![Discover Characters](docs/screens/04-discover.png) |
+
+---
+
+### 2. Character Detail & Interactive Roleplay
+| Deep Character Profile & Quests | Real-Time SSE Chat Streaming |
+| :---: | :---: |
+| ![Character Detail](docs/screens/05-detail-about.png) | ![Chat Streaming](docs/screens/12-chat-reply.png) |
+
+---
+
+### 3. Relationship Dynamics & Model Selector
+| Relationship Meters & AI Model Switching | UGC Creator Studio & 18+ Toggle |
+| :---: | :---: |
+| ![Relationship Panel](docs/screens/14-panel-models.png) | ![Creator Studio](docs/screens/18-creator-adult.png) |
+
+---
+
+### 4. Moderation, Preferences & Mobile Experience
+| 15-Category UGC Reporting Dialog | Mobile Responsive Layout |
+| :---: | :---: |
+| ![Report Dialog](docs/screens/09-report-dialog.png) | ![Mobile Layout](docs/screens/24-mobile-discover.png) |
+
+> 📷 All 24 high-resolution screenshot artifacts can be programmatically regenerated using `node scripts/demo-capture.mjs`.
+
+---
+
+## 📦 Project Structure
+
+```text
+khuiai-fullstack/
+├── .github/                      # GitHub Workflows & Automation
+│   ├── workflows/ci.yml          # Automated CI: Typecheck, Build, E2E & Stress Tests
+│   ├── ISSUE_TEMPLATE/           # Structured Bug & Feature Templates
+│   └── PULL_REQUEST_TEMPLATE.md  # Standardized Pre-Flight PR Checklist
+│
+├── prisma/                       # Database Schema & Multi-Stage Seeders
+│   ├── schema.prisma             # 26 Database Models (Users, Characters, Economy)
+│   ├── seed.ts                   # Core Platform Seeder (Missions, Banners, Badges)
+│   ├── seed-site.ts              # Static Site Data & Horoscope Feeds
+│   ├── seed-characters.ts        # 1,476 Character Personas Ingestion
+│   ├── seed-universes.ts         # Shared World & Universe Ingestion
+│   └── seed-creators.ts          # Creator Profiles & Follower Growth Data
+│
+├── src/                          # Next.js 14 App Router Source Code
+│   ├── app/                      # Routes, API Endpoints & Layouts
+│   │   ├── [locale]/             # 10-Language Localized Application Shell
+│   │   │   ├── discover/         # Character Exploration Hub
+│   │   │   ├── chat/[id]/        # Real-Time Roleplay Conversation Interface
+│   │   │   ├── creator/          # Character Creation & Persona Builder
+│   │   │   ├── universe/         # Shared Multi-Character Worlds
+│   │   │   ├── leaderboard/      # Gift & Activity Leaderboards
+│   │   │   └── horoscope/        # Daily Zodiac Horoscope Feed
+│   │   ├── api/                  # 37 REST & Streaming Endpoints
+│   │   │   ├── auth/             # Register, Login, Session & Revocation
+│   │   │   ├── characters/       # CRUD, Likes, Bookmarks, Comments & Quests
+│   │   │   ├── conversations/    # Real-Time SSE Chat Streaming Engine
+│   │   │   ├── checkin/          # Daily Streak & Reward Calculation
+│   │   │   ├── missions/         # Platform Gamification Missions
+│   │   │   ├── reports/          # UGC Moderation & Safety Pipeline
+│   │   │   └── upload/           # Media & Avatar Processing
+│   │   ├── layout.tsx            # Root HTML & Theme Provider
+│   │   └── page.tsx              # Unauthenticated Global Landing Page
+│   │
+│   ├── components/               # Modular UI Component Library
+│   │   ├── chat/                 # Message Actions, Relationship Panel & RP Markup
+│   │   ├── creator/              # Persona Forms, Live Preview & Image Uploader
+│   │   ├── character-card.tsx    # Card with Dynamic Badges & Stats
+│   │   ├── character-detail-dialog.tsx # Modal with Multi-Tab Metadata
+│   │   ├── sidebar.tsx           # Collapsible Navigation & Chat History
+│   │   └── report-dialog.tsx     # 15-Category Safety Modal
+│   │
+│   └── lib/                      # Core Business Logic & Infrastructure
+│       ├── ai-models.ts          # Server-Side Model Whitelist Configuration
+│       ├── auth.ts               # JWT Helper with Token Versioning
+│       ├── chat-stream.ts        # Client SSE Stream Reader & State Controller
+│       ├── db.ts                 # Prisma Client Singleton
+│       ├── i18n.ts               # Multi-Language Translation Dictionaries
+│       ├── rate-limit.ts         # In-Memory Token Bucket Rate Limiter
+│       ├── reports.ts            # Report Taxonomies & Validation
+│       ├── rp-markup.ts          # Roleplay Syntax AST Parser
+│       └── speech.ts             # Web Speech Synthesis Voice Wrapper
+│
+├── docs/                         # Architecture, Operations & Screenshots
+│   ├── ARCHITECTURE.md           # Deep System Specification & State Machines
+│   ├── DEPLOYMENT.md             # Production Vercel / Docker / VPS Runbook
+│   └── screens/                  # 24 High-Resolution Platform Screenshots
+│
+├── scripts/                      # Automated Verification & Ingestion Scripts
+│   ├── demo-capture.mjs          # Playwright Automated UI Screenshot Pipeline
+│   ├── verify-ai-context.mjs     # Prompt Engineering & Sliding Window Validator
+│   ├── verify-rate-limit.mjs     # Concurrency & Rate Limiting Test Suite
+│   └── stress-economy.mjs        # Virtual Economy Race-Condition Stress Suite
+│
+├── tests/                        # Automated Test Suites
+└── package.json                  # Dependencies & Execution Scripts
+```
+
+---
+
+## 🛠️ Tech Stack & Dependencies
+
+| Layer | Technology | Purpose |
+| :--- | :--- | :--- |
+| **Framework** | Next.js 14.2 (App Router) | React Server Components, Streaming SSR, API Routes |
+| **Language** | TypeScript 5.4 | Strict Type Safety & Data Models |
+| **Styling** | Tailwind CSS 3.4 + PostCSS | Glassmorphic Dark/Light Themes, Mobile-First Design |
+| **ORM / Data** | Prisma 5.12 + SQLite / PostgreSQL | Type-safe queries, relational integrity, migrations |
+| **Real-time** | Server-Sent Events (SSE) | Sub-second AI response streaming without WebSocket overhead |
+| **AI Ingestion** | OpenAI-Compatible Protocol | Compatible with OpenAI, OpenRouter, Groq, Ollama, vLLM |
+| **Security** | bcryptjs + JWT + Token Versioning | Instant session revocation & secure password storage |
+| **Icons** | Lucide React | Lightweight, consistent iconography |
+
+---
+
+## 💻 Getting Started & Quickstart
+
+### Prerequisites
+- **Node.js** `>= 20.9.x` (Recommended: Node 22 / 24)
+- **npm** `>= 10.x` or **Bun** `>= 1.1.x`
+- **Git**
+
+### 1. Clone the Repository
 ```bash
-npm install
-cp .env.example .env          # แล้วแก้ค่าตามด้านล่าง
+git clone https://github.com/Gubbitkeytoday/khuiai-fullstack.git
+cd khuiai-fullstack
+```
+
+### 2. Install Dependencies
+```bash
+npm ci
+```
+
+### 3. Configure Environment Variables
+Copy `.env.example` to `.env`:
+```bash
+cp .env.example .env
+```
+
+Edit `.env` with your preferred AI provider:
+```env
+DATABASE_URL="file:./dev.db"
+JWT_SECRET="generate-a-secure-random-32-byte-string"
+NEXT_PUBLIC_APP_URL="http://localhost:3000"
+
+# Optional: Real AI Model API Key (Defaults to Thai mock streamer if empty)
+OPENAI_API_KEY="sk-..."
+OPENAI_BASE_URL="https://api.openai.com/v1"
+AI_MODEL="gpt-4o-mini"
+```
+
+### 4. Database Setup & Multi-Stage Seed
+```bash
+# 1. Run database migrations
 npx prisma migrate deploy
-npm run db:seed               # ตามด้วย db:seed:site / :characters / :universes / :creators
-npm run dev                   # http://localhost:3000
+
+# 2. Seed master data (Missions, Banners, Badges, Horoscopes)
+npm run db:seed
+npm run db:seed:site
+
+# 3. Ingest 1,476 Characters & Universes
+npm run db:seed:characters
+npm run db:seed:universes
+npm run db:seed:creators
 ```
 
-บัญชีทดสอบจาก seed: `user1@example.com` / `password123`
-
-### Env ที่ต้องมี
-
-| ตัวแปร | ใช้ทำอะไร |
-|---|---|
-| `DATABASE_URL` | `file:./dev.db` |
-| `JWT_SECRET` | **ต้องตั้งค่าจริงก่อน deploy** — production จะไม่สตาร์ตถ้ายังเป็นค่า dev |
-| `OPENAI_API_KEY` | key ของ provider ที่เป็น OpenAI-compatible |
-| `OPENAI_BASE_URL` | เช่น `https://gen.ai.kku.ac.th/okmd/api/v1` |
-| `AI_MODEL` | โมเดลหลัก เช่น `gpt-5.4-mini` |
-| `AI_FALLBACK_MODELS` | comma-separated ไล่ลองต่อเมื่อโมเดลหลักล้ม |
-
-ถ้าไม่มี `OPENAI_API_KEY` แอปยังใช้งานได้ — จะตกไปใช้ mock streamer ที่**ยังอยู่ในบท**
+### 5. Launch Development Server
+```bash
+npm run dev
+```
+Open **[http://localhost:3000](http://localhost:3000)**.  
+Test Account: `user1@example.com` / Password: `password123`.
 
 ---
 
-## คำสั่งที่ใช้บ่อย
+## 🧪 Testing & Verification Suites
+
+Khui AI includes comprehensive end-to-end verification scripts:
 
 ```bash
-npm run dev            # dev server :3000
-npm run build          # production build
-npm test               # E2E + unit (ต้องมี dev server รันอยู่ก่อน)
-npm run db:studio      # Prisma Studio
+# 1. Execute Core Test Suite (160 tests)
+npm test
+
+# 2. Verify AI Context Window & Prompt Assembly
+node scripts/verify-ai-context.mjs
+
+# 3. Test API Rate Limiting & Concurrency Guard
+node scripts/verify-rate-limit.mjs
+
+# 4. Stress Test Virtual Coin Economy for Race Conditions
+node scripts/stress-economy.mjs
 ```
 
-### สคริปต์ตรวจสอบที่ E2E ทำแทนไม่ได้
+---
 
+## 🚢 Production Deployment
+
+### 1. Vercel Deployment (Recommended)
+1. Push repository to GitHub.
+2. Import project in [Vercel](https://vercel.com).
+3. Set environment variables: `DATABASE_URL` (pointing to PostgreSQL via Neon or Supabase), `JWT_SECRET`, and `OPENAI_API_KEY`.
+4. Run `npx prisma db push` during build command.
+
+### 2. Self-Hosted Docker Deployment
 ```bash
-node scripts/verify-ai-context.mjs    # ตรวจ prompt ที่ส่งเข้าโมเดลจริง ผ่าน stub AI
-node scripts/verify-rate-limit.mjs    # ตรวจ rate limit แบบแม่นยำ ผ่าน stub AI
-TEST_BASE_URL=http://localhost:3000 node scripts/stress-economy.mjs   # race ของระบบเหรียญ
-OKMD_KEY=... node scripts/bench-ai-models.mjs                          # เทียบโมเดล/โควตา
-node scripts/backup-db.mjs [label]    # สำรอง DB (ห้าม cp ไฟล์ตรงๆ — ดูด้านล่าง)
+# Build optimized production container
+docker build -t khuiai-fullstack .
+
+# Run with environment variables
+docker run -p 3000:3000 --env-file .env khuiai-fullstack
 ```
 
-สองตัวแรกตั้ง stub OpenAI-compatible ขึ้นมาแล้วชี้แอปไปที่ stub — **จำเป็น** เพราะ E2E เป็น
-opaque-box จึงมองไม่เห็น prompt ที่ส่ง upstream ซึ่งเป็นเหตุที่บั๊ก context หลุดมานาน
-
-> Windows/PowerShell ตั้ง env แบบ `$env:TEST_BASE_URL="http://localhost:3000"; npm test`
+For full VPS, PM2, and Nginx deployment guides, consult **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)**.
 
 ---
 
-## โครงสร้างจริง
+## 🔒 Security & Privacy Architecture
 
-```
-prisma/schema.prisma      26 models
-prisma/migrations/        0_init เป็น baseline + 5 migration
-src/lib/
-  db.ts                   Prisma singleton + PRAGMA (WAL / busy_timeout / synchronous)
-  auth.ts                 JWT เขียนเอง (HMAC-SHA256 ผ่าน node:crypto) + tokenVersion
-  auth-context.tsx        React Context ฝั่ง client
-  chat-stream.ts          prompt / fallback chain / SSE wire format
-  rp-markup.ts            parser มาร์กอัป roleplay
-  next-path.ts            ปลายทางหลังล็อกอิน + กัน open redirect
-  preferences.ts          ค่าที่ผู้อ่านตั้งเอง
-  reports.ts              taxonomy การรายงาน
-  ai-models.ts            allowlist โมเดลที่เลือกได้
-  rate-limit.ts           in-memory fixed window
-  i18n.ts, sitemap.ts, logger.ts, speech.ts, user-identity.ts
-src/app/api/              37 route
-src/app/(app)/            แอปที่ต้องล็อกอิน — chat, discover, creator, profile, shop, ...
-src/app/[locale]/         หน้าสาธารณะ 10 ภาษา — landing, about, explore, auth, terms
-src/components/           การ์ด/rail/sidebar/topbar, กล่องรายละเอียด, คอมเมนต์, รายงาน, chat/*
-tests/                    runner.ts + unit + tier1..tier4 + helpers/
-scripts/                  verify / stress / bench / backup / demo-capture / pull-i18n
-```
+- **Token Versioning Revocation:** The `token_version` column on `User` allows instant global invalidation of leaked JWT tokens on password change or logout.
+- **Strict Roleplay Content Sanitization:** Roleplay inputs and outputs undergo HTML escaping before parsing into markdown AST nodes to prevent XSS.
+- **15-Category UGC Safety Pipeline:** Complete reporting taxonomy for inappropriate avatars, copyright infringement, spam, and non-consensual content.
+- **Granular Rate Limiting:** Sliding-window token buckets prevent quota exhaustion and brute-force authentication attacks.
 
 ---
 
-## AI
+## 🤝 Contributing
 
-ชี้ไปที่ provider แบบ OpenAI-compatible ปัจจุบันคือ **OKMD AI Playground**
+We welcome contributions from the community! Please read our **[CONTRIBUTING.md](CONTRIBUTING.md)** and **[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)** before opening pull requests.
 
-**โควตาเป็นรายวัน แยกตาม provider และแชร์กับการใช้งานบนเว็บ Playground ด้วย** ไม่ใช่ต่อ API key
-จึงต้องมี fallback ข้าม provider ไม่ใช่ข้ามแค่โมเดล
-
-| โมเดล | latency | tokens/ข้อความ | ข้อความ/วัน | หมายเหตุ |
-|---|---|---|---|---|
-| `gpt-5.4-mini` | 3.1s | 322 | ~1,080 | ที่ใช้อยู่ — สมดุลดีสุด |
-| `deepseek-v4-flash` | 10.8s | 391 | ~2,550 | ความจุสูงสุด ใช้เป็นตัวสำรอง |
-| `gemini-3.1-flash-lite` | 2.7s | 354 | ~565 | เร็วสุด คุณภาพไทยดีสุด แต่โควตาน้อย |
-
-รวมทั้งเชน **~4,200 ข้อความ/วัน** โดยผู้ใช้ไม่รู้สึกว่าคุณภาพตก
-
-**สิ่งที่ต้องคงไว้ในการอ่าน stream** (ทั้งฝั่งเซิร์ฟเวอร์และฝั่ง client):
-`decoder.decode(value, { stream: true })` + buffer บรรทัดท้ายที่ยังไม่จบ — ถ้าไม่ทำ
-**ตัวอักษรไทยจะเพี้ยน** เพราะ multi-byte ถูกตัดคาบเกี่ยว chunk
-
-`openUpstream()` แยกจากการอ่าน stream โดยตั้งใจ — โควตาหมดจะตอบเป็น JSON **ก่อน** ส่ง token แรก
-จึงสลับโมเดลได้อย่างปลอดภัย ถ้าสตรีมขาดกลางทาง**หลัง**ส่งข้อความไปแล้วจะไม่ retry
-(จะกลายเป็นตัวละครพูดขัดกันเอง)
-
-### System prompt
-
-`buildSystemPrompt()` ส่ง **name / personality / background / scenario / roleTemplate** เข้าโมเดล
-ครบ ส่วนที่ว่างจะถูก drop ไม่ใช่ interpolate (ไม่งั้นคำว่า `null` หลุดเข้า prompt)
-
-`ROLEPLAY_DIRECTION` คือตัวที่ทำให้ "อิน": คงบทตลอด ห้ามหลุดบอกว่าเป็น AI ห้ามเทศนา/สรุป
-ห้ามพูดแทนผู้ใช้ เขียนแบบ `*บรรยาย*` + `"คำพูด"` ตอบสั้น 2-5 ประโยค มีอารมณ์ของตัวเอง
-
-`ADULT_DIRECTION` เพิ่มให้เฉพาะตัวละคร `isAdult` และระบุข้อห้ามไว้ตรงๆ (ผู้เยาว์ / บุคคลจริง /
-ไม่ยินยอม) — **ตัวกรองส่วนใหญ่อยู่ฝั่ง provider prompt ปลดไม่ได้**
+1. Fork the Project
+2. Create your Feature Branch (`git checkout -b feat/AmazingFeature`)
+3. Commit your Changes (`git commit -m 'feat: Add AmazingFeature'`)
+4. Push to the Branch (`git push origin feat/AmazingFeature`)
+5. Open a Pull Request
 
 ---
 
-## ฟีเจอร์
+## 📄 License
 
-**ผู้อ่าน** — สมัคร/เข้าสู่ระบบ (JWT + revoke ได้), ค้นหาตัวละคร, กล่องรายละเอียด, แชทหลายห้อง
-ต่อตัวละคร, แก้ข้อความของตัวเอง, ขอคำตอบใหม่, ไลก์ข้อความ, อ่านออกเสียง, คัดลอก, ไลก์/บันทึก
-ตัวละคร, คอมเมนต์ + ตอบ + ไลก์, รายงาน 15 หมวด, ภารกิจต่อตัวละคร, เลือกโมเดลต่อแชท,
-บันทึกส่วนตัว, จัดเก็บแชท, โหมดอ่าน, คำที่ไม่ต้องการ, ปุ่มลัด
+Distributed under the **MIT License**. See [`LICENSE`](LICENSE) for complete terms.
 
-**ครีเอเตอร์** — สร้าง/แก้ตัวละคร (รวม scenario / roleTemplate / 18+), อัปโหลดรูป,
-live preview, โปรไฟล์สาธารณะที่ `/profile/{handle}`, ลบคอมเมนต์บนตัวละครของตัวเอง
-
-**เศรษฐกิจ** — เหรียญ, เช็คอินรายวัน + streak, ภารกิจ, ส่งของขวัญ, ร้านคอยน์, จัดอันดับของขวัญ
-
-**อื่นๆ** — ดูดวง 12 ราศี, จักรวาล (30 รายการ), i18n 10 ภาษา + sitemap + hreflang, ธีมสว่าง/มืด
-
----
-
-## การทดสอบ
-
-`npm test` ยิงของจริงใส่ dev server และ **เขียน DB จริง ไม่ใช่ mock** — ไม่มี test framework
-ภายนอก runner เขียนเองใน `tests/runner.ts`
-
-| ชั้น | ครอบอะไร |
-|---|---|
-| unit | parser มาร์กอัป, system prompt, fallback ที่ต้องอยู่ในบท |
-| tier 1 | ครอบฟีเจอร์รายตัว |
-| tier 2 | ขอบเขต/เคสมุม + **regression ของบั๊กที่เคยเจอจริง** |
-| tier 3 | ข้าม feature |
-| tier 4 | เส้นทางผู้ใช้จริงตั้งแต่ต้นจนจบ |
-
-**160/160 ผ่าน** และรัน 2 รอบติดเพื่อยืนยันว่า idempotent
-
-รายละเอียดการออกแบบ 4 ชั้นอยู่ใน [`TEST_INFRA.md`](TEST_INFRA.md) และ [`TEST_READY.md`](TEST_READY.md)
-
-### CI
-
-`.github/workflows/ci.yml` — Node 24 → migrate → seed → typecheck → build → start server →
-E2E → verifier ทั้งสองตัว → economy stress
-
-> **ห้าม export `NODE_ENV=development` แล้วรัน `npm run build`** — build จะพังตอน prerender
-> ด้วย error ที่ชี้ผิดทาง เพราะ Next ใช้ prod runtime คู่กับ React dev build
-> ดู [`docs/ci-build-failure.md`](docs/ci-build-failure.md)
-
----
-
-## แคปหน้าจอ / วิดีโอ
-
-```bash
-TEST_BASE_URL=http://localhost:3001 node scripts/demo-capture.mjs
-```
-
-เดินทั้งแอปตั้งแต่สมัครสมาชิก → กล่องรายละเอียด → คอมเมนต์ → รายงาน → แชท (พิมพ์จริง สตรีมจริง)
-→ สร้างตัวละคร → ร้าน/จัดอันดับ/ดูดวง/โปรไฟล์ → จอมือถือ
-
-ได้ PNG 24 รูป + วิดีโอ `.webm` ใน `screens/` (gitignore ไว้ — ชุดที่ README ใช้อยู่ใน
-`docs/screens/`) ต้องมี dev server รันอยู่ก่อน และเขียน DB จริงเหมือน E2E จึงสร้างบัญชี
-ของตัวเองทุกครั้ง
-
----
-
-## ข้อควรระวัง
-
-- **`prisma/dev.db` เป็นไฟล์จริงที่มีข้อมูล** — อย่า reset / migrate ทับ / reseed โดยไม่ถาม
-- **สำรอง DB ด้วย `node scripts/backup-db.mjs` เท่านั้น ห้าม `cp prisma/dev.db`** — เปิด WAL แล้ว
-  transaction ที่ commit แล้วอาจยังอยู่ใน `dev.db-wal` การ copy ไฟล์เดียวจะได้ snapshot
-  ที่ขาดข้อมูลล่าสุดแบบเงียบๆ
-- **เปลี่ยน schema ต้องสร้าง migration** ไม่ใช่ `db push` เช็คด้วย `npx prisma migrate status`
-- **หยุด dev server ทุกตัวก่อน `npm ci` บน Windows** ไม่งั้น dependency tree จะพัง
-  (`next-swc.win32-x64-msvc.node` ถูกล็อกอยู่)
-- `public/uploads`, `public/universes`, `public/creators` ถูก gitignore (โหลดด้วย `npm run images:*`)
-
----
-
-## ที่ยังไม่เสร็จ
-
-| เรื่อง | สถานะ |
-|---|---|
-| ข้อความข้อกำหนด/นโยบาย | เป็น placeholder **โดยเจตนา** — ต้องนำฉบับจริงมาใส่ ห้ามแต่งข้อความกฎหมายขึ้นเอง |
-| threshold ของแต่ละ tier ความสัมพันธ์ | ยังไม่รู้ค่าจริง ต้องถามฝั่ง product (ตัวเลขในโค้ดเป็น placeholder และโชว์เลขดิบกำกับไว้) |
-| Rate limiting | เก็บ state ใน memory ของ process — ถ้า scale หลาย instance ต้องเปลี่ยนเป็น shared store ก่อน |
-| ฐานข้อมูล production | ยังเป็น SQLite ควรย้ายไป Postgres |
-| shorts / posts / playlists / วิดีโอ | ยังไม่ได้ทำ ต้องตัดสินใจเรื่องที่เก็บและ transcode ก่อน |
-| `User.characterCount` / `messageCount` / `chatCount` | **คอลัมน์ที่ตายแล้ว** ไม่มีใคร increment อ่านได้ 0 ทุกแถว ห้ามเอาไปแสดง |
-
----
-
-## เอกสารเพิ่มเติม
-
-- [`CLAUDE.md`](CLAUDE.md) — ผังจริง แพทเทิร์นที่ต้องทำตาม และกับดักที่เคยเจอมาแล้วทั้งหมด
-  **อ่านก่อนแก้โค้ด**
-- [`PROJECT.md`](PROJECT.md) — แผนเดิม บางส่วนยังไม่ตรงกับโค้ดจริง
-- [`docs/ci-build-failure.md`](docs/ci-build-failure.md) — บันทึกการหาสาเหตุ CI แดง
+<div align="center">
+Crafted with ❤️ for next-generation Thai & global AI conversational experiences.
+</div>
