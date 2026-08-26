@@ -31,7 +31,7 @@ jobs:
       AI_MODEL: ci-mock
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # Matches the version the project is developed against locally.
       - uses: actions/setup-node@v4
