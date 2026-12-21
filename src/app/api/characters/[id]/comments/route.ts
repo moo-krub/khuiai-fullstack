@@ -31,11 +31,12 @@ async function readableCharacter(id: string, userId?: string) {
  * Hidden comments are filtered out for everyone: the row survives so replies keep their
  * parent and a reporter can still see what they filed against, but it is not served.
  */
-export async function GET(request: Request, { params }: { params: { id: string } }) {
+export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
+    const { id } = await params;
     const authUser = await getAuthUser(request);
 
-    const readable = await readableCharacter(params.id, authUser?.userId);
+    const readable = await readableCharacter(id, authUser?.userId);
     if (readable.error === 'notFound') {
       return NextResponse.json({ error: 'Character not found' }, { status: 404 });
     }
@@ -48,7 +49,7 @@ export async function GET(request: Request, { params }: { params: { id: string }
     const cursor = searchParams.get('cursor');
 
     const roots = await db.comment.findMany({
-      where: { characterId: params.id, parentId: null, hiddenAt: null },
+      where: { characterId: id, parentId: null, hiddenAt: null },
       orderBy: { createdAt: 'desc' },
       take: take + 1,
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
@@ -115,12 +116,13 @@ export async function GET(request: Request, { params }: { params: { id: string }
   }
 }
 
-export async function POST(request: Request, { params }: { params: { id: string } }) {
+export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
+    const { id } = await params;
     const authUser = await getAuthUser(request);
     if (!authUser) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-    const readable = await readableCharacter(params.id, authUser.userId);
+    const readable = await readableCharacter(id, authUser.userId);
     if (readable.error === 'notFound') {
       return NextResponse.json({ error: 'Character not found' }, { status: 404 });
     }
@@ -142,7 +144,7 @@ export async function POST(request: Request, { params }: { params: { id: string 
         where: { id: rawParent },
         select: { id: true, characterId: true, parentId: true },
       });
-      if (!parent || parent.characterId !== params.id) {
+      if (!parent || parent.characterId !== id) {
         return NextResponse.json({ error: 'Parent comment not found' }, { status: 404 });
       }
       // One level only. Replying to a reply attaches to the same root, so a thread cannot
@@ -159,7 +161,7 @@ export async function POST(request: Request, { params }: { params: { id: string 
     }
 
     const comment = await db.comment.create({
-      data: { characterId: params.id, authorId: authUser.userId, parentId, body },
+      data: { characterId: id, authorId: authUser.userId, parentId, body },
       select: {
         id: true,
         body: true,

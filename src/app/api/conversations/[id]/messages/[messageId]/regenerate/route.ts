@@ -26,14 +26,15 @@ import {
  */
 export async function POST(
   request: Request,
-  { params }: { params: { id: string; messageId: string } }
+  { params }: { params: Promise<{ id: string; messageId: string }> }
 ) {
   try {
+    const { id, messageId } = await params;
     const authUser = await getAuthUser(request);
     if (!authUser) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
     const conversation = await db.conversation.findUnique({
-      where: { id: params.id },
+      where: { id },
       include: { character: true },
     });
     if (!conversation) return NextResponse.json({ error: 'Not found' }, { status: 404 });
@@ -42,10 +43,10 @@ export async function POST(
     }
 
     const target = await db.message.findUnique({
-      where: { id: params.messageId },
+      where: { id: messageId },
       select: { id: true, conversationId: true, role: true, createdAt: true },
     });
-    if (!target || target.conversationId !== params.id) {
+    if (!target || target.conversationId !== id) {
       return NextResponse.json({ error: 'Message not found' }, { status: 404 });
     }
     // Given a reply, the line being answered is the most recent user message before it.
@@ -57,7 +58,7 @@ export async function POST(
             select: { id: true, content: true, createdAt: true },
           })
         : await db.message.findFirst({
-            where: { conversationId: params.id, role: 'USER', createdAt: { lt: target.createdAt } },
+            where: { conversationId: id, role: 'USER', createdAt: { lt: target.createdAt } },
             orderBy: { createdAt: 'desc' },
             select: { id: true, content: true, createdAt: true },
           });
@@ -84,11 +85,11 @@ export async function POST(
     // exchange that branched off it and would otherwise be spliced onto a reply it no
     // longer follows from. The reader's own line is kept.
     await db.message.deleteMany({
-      where: { conversationId: params.id, createdAt: { gt: prompt.createdAt } },
+      where: { conversationId: id, createdAt: { gt: prompt.createdAt } },
     });
 
     const recent = await db.message.findMany({
-      where: { conversationId: params.id, id: { not: prompt.id } },
+      where: { conversationId: id, id: { not: prompt.id } },
       orderBy: { createdAt: 'desc' },
       take: HISTORY_TURNS,
       select: { role: true, content: true },
@@ -115,9 +116,9 @@ export async function POST(
           assistantContent = await streamMockResponse(controller, conversation.character, prompt.content);
         } finally {
           await db.message.create({
-            data: { conversationId: params.id, role: 'ASSISTANT', content: assistantContent },
+            data: { conversationId: id, role: 'ASSISTANT', content: assistantContent },
           });
-          await db.conversation.update({ where: { id: params.id }, data: { updatedAt: new Date() } });
+          await db.conversation.update({ where: { id }, data: { updatedAt: new Date() } });
           // One message replaced one message, so the character's counter does not move.
           controller.close();
         }

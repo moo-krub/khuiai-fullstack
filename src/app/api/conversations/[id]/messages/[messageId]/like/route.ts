@@ -19,13 +19,14 @@ async function ownedMessage(conversationId: string, messageId: string, userId: s
 
 export async function POST(
   request: Request,
-  { params }: { params: { id: string; messageId: string } }
+  { params }: { params: Promise<{ id: string; messageId: string }> }
 ) {
   try {
+    const { id, messageId } = await params;
     const authUser = await getAuthUser(request);
     if (!authUser) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-    const owned = await ownedMessage(params.id, params.messageId, authUser.userId);
+    const owned = await ownedMessage(id, messageId, authUser.userId);
     if (owned.error === 'notFound') return NextResponse.json({ error: 'Not found' }, { status: 404 });
     if (owned.error === 'forbidden') return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
 
@@ -35,7 +36,7 @@ export async function POST(
     }
 
     const marked = await db.message.update({
-      where: { id: params.messageId },
+      where: { id: messageId },
       data: { likedAt: new Date() },
       select: { likedAt: true },
     });
@@ -48,17 +49,18 @@ export async function POST(
 
 export async function DELETE(
   request: Request,
-  { params }: { params: { id: string; messageId: string } }
+  { params }: { params: Promise<{ id: string; messageId: string }> }
 ) {
   try {
+    const { id, messageId } = await params;
     const authUser = await getAuthUser(request);
     if (!authUser) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-    const owned = await ownedMessage(params.id, params.messageId, authUser.userId);
+    const owned = await ownedMessage(id, messageId, authUser.userId);
     if (owned.error === 'notFound') return NextResponse.json({ error: 'Not found' }, { status: 404 });
     if (owned.error === 'forbidden') return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
 
-    await db.message.update({ where: { id: params.messageId }, data: { likedAt: null } });
+    await db.message.update({ where: { id: messageId }, data: { likedAt: null } });
     return NextResponse.json({ success: true, liked: false });
   } catch (error) {
     logRouteError('DELETE /api/conversations/[id]/messages/[messageId]/like', error);

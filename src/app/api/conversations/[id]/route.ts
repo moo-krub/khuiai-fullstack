@@ -24,13 +24,14 @@ async function ownedConversation(id: string, userId: string) {
 }
 
 /** One chat, with its relationship state, notes and the character it is with. */
-export async function GET(request: Request, { params }: { params: { id: string } }) {
+export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
+    const { id } = await params;
     const authUser = await getAuthUser(request);
     if (!authUser) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
     const conversation = await db.conversation.findUnique({
-      where: { id: params.id },
+      where: { id },
       select: {
         id: true,
         userId: true,
@@ -72,12 +73,13 @@ export async function GET(request: Request, { params }: { params: { id: string }
 }
 
 /** Update the chat's own state: title, notes, relationship meters, archive. */
-export async function PATCH(request: Request, { params }: { params: { id: string } }) {
+export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
+    const { id } = await params;
     const authUser = await getAuthUser(request);
     if (!authUser) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-    const owned = await ownedConversation(params.id, authUser.userId);
+    const owned = await ownedConversation(id, authUser.userId);
     if (owned.error === 'notFound') return NextResponse.json({ error: 'Not found' }, { status: 404 });
     if (owned.error === 'forbidden') return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
 
@@ -115,7 +117,7 @@ export async function PATCH(request: Request, { params }: { params: { id: string
     }
 
     const conversation = await db.conversation.update({
-      where: { id: params.id },
+      where: { id },
       data: {
         ...(title !== undefined && { title }),
         ...(notes !== undefined && { notes }),
@@ -148,16 +150,17 @@ export async function PATCH(request: Request, { params }: { params: { id: string
 }
 
 /** Remove a chat and its messages. */
-export async function DELETE(request: Request, { params }: { params: { id: string } }) {
+export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
+    const { id } = await params;
     const authUser = await getAuthUser(request);
     if (!authUser) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-    const owned = await ownedConversation(params.id, authUser.userId);
+    const owned = await ownedConversation(id, authUser.userId);
     if (owned.error === 'notFound') return NextResponse.json({ error: 'Not found' }, { status: 404 });
     if (owned.error === 'forbidden') return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
 
-    await db.conversation.delete({ where: { id: params.id } });
+    await db.conversation.delete({ where: { id } });
     return NextResponse.json({ success: true });
   } catch (error) {
     logRouteError('DELETE /api/conversations/[id]', error);

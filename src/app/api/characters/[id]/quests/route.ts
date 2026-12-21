@@ -10,12 +10,13 @@ export const dynamic = 'force-dynamic';
  * Mission model is platform-wide; these belong to one character, and each reader's
  * completion is tracked separately.
  */
-export async function GET(request: Request, { params }: { params: { id: string } }) {
+export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
+    const { id } = await params;
     const authUser = await getAuthUser(request);
 
     const character = await db.character.findUnique({
-      where: { id: params.id },
+      where: { id },
       select: { id: true, isPublic: true, creatorId: true },
     });
     if (!character) return NextResponse.json({ error: 'Character not found' }, { status: 404 });
@@ -24,7 +25,7 @@ export async function GET(request: Request, { params }: { params: { id: string }
     }
 
     const quests = await db.characterQuest.findMany({
-      where: { characterId: params.id, isActive: true },
+      where: { characterId: id, isActive: true },
       orderBy: { sortOrder: 'asc' },
       select: { id: true, title: true, description: true, rewardCoins: true, sortOrder: true },
     });
@@ -57,13 +58,14 @@ const MAX_REWARD = 10_000;
 const MAX_QUESTS_PER_CHARACTER = 50;
 
 /** Authoring a quest belongs to the character's creator, nobody else. */
-export async function POST(request: Request, { params }: { params: { id: string } }) {
+export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
+    const { id } = await params;
     const authUser = await getAuthUser(request);
     if (!authUser) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
     const character = await db.character.findUnique({
-      where: { id: params.id },
+      where: { id },
       select: { id: true, creatorId: true },
     });
     if (!character) return NextResponse.json({ error: 'Character not found' }, { status: 404 });
@@ -86,7 +88,7 @@ export async function POST(request: Request, { params }: { params: { id: string 
         : 0;
 
     // A cap keeps one character from becoming an unbounded coin faucet.
-    const existing = await db.characterQuest.count({ where: { characterId: params.id } });
+    const existing = await db.characterQuest.count({ where: { characterId: id } });
     if (existing >= MAX_QUESTS_PER_CHARACTER) {
       return NextResponse.json(
         { error: `A character may have at most ${MAX_QUESTS_PER_CHARACTER} quests` },
@@ -95,7 +97,7 @@ export async function POST(request: Request, { params }: { params: { id: string 
     }
 
     const quest = await db.characterQuest.create({
-      data: { characterId: params.id, title, description, rewardCoins, sortOrder: existing },
+      data: { characterId: id, title, description, rewardCoins, sortOrder: existing },
       select: { id: true, title: true, description: true, rewardCoins: true, sortOrder: true, isActive: true },
     });
 

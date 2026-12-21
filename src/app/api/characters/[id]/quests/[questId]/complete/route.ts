@@ -14,17 +14,18 @@ import { isUniqueViolation } from '@/lib/user-identity';
  */
 export async function POST(
   request: Request,
-  { params }: { params: { id: string; questId: string } }
+  { params }: { params: Promise<{ id: string; questId: string }> }
 ) {
   try {
+    const { id, questId } = await params;
     const authUser = await getAuthUser(request);
     if (!authUser) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
     const quest = await db.characterQuest.findUnique({
-      where: { id: params.questId },
+      where: { id: questId },
       select: { id: true, characterId: true, title: true, rewardCoins: true, isActive: true },
     });
-    if (!quest || quest.characterId !== params.id) {
+    if (!quest || quest.characterId !== id) {
       return NextResponse.json({ error: 'Quest not found' }, { status: 404 });
     }
     if (!quest.isActive) return NextResponse.json({ error: 'Quest is not active' }, { status: 409 });

@@ -5,20 +5,35 @@ import { getAuthUser } from '@/lib/auth';
 import { checkRateLimit } from '@/lib/rate-limit';
 import {
   HISTORY_TURNS, CHAT_LIMIT, CHAT_WINDOW_MS, CHAT_DAILY_LIMIT, DAY_MS,
-  streamMockResponse, streamOpenAIResponse,
+  streamMockResponse, streamOpenAIResponse, type PlayerPersona,
 } from '@/lib/chat-stream';
+import { analyzeAffinityWithRust } from '@/lib/rust-engine';
 
-export async function GET(request: Request, { params }: { params: { id: string } }) {
+function sanitizePersona(raw: unknown): PlayerPersona | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const name = typeof obj.name === 'string' ? obj.name.trim().slice(0, 60) : '';
+  if (!name) return null;
+  return {
+    name,
+    pronouns: typeof obj.pronouns === 'string' ? obj.pronouns.trim().slice(0, 40) : null,
+    traits: typeof obj.traits === 'string' ? obj.traits.trim().slice(0, 200) : null,
+    bio: typeof obj.bio === 'string' ? obj.bio.trim().slice(0, 400) : null,
+  };
+}
+
+export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
+    const { id } = await params;
     const authUser = await getAuthUser(request);
     if (!authUser) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-    const conversation = await db.conversation.findUnique({ where: { id: params.id } });
+    const conversation = await db.conversation.findUnique({ where: { id } });
     if (!conversation) return NextResponse.json({ error: 'Not found' }, { status: 404 });
     if (conversation.userId !== authUser.userId) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
 
     const messages = await db.message.findMany({
-      where: { conversationId: params.id },
+      where: { conversationId: id },
       orderBy: { createdAt: 'asc' },
       select: { id: true, role: true, content: true, likedAt: true, imageUrl: true, createdAt: true },
     });
@@ -29,20 +44,22 @@ export async function GET(request: Request, { params }: { params: { id: string }
   }
 }
 
-export async function POST(request: Request, { params }: { params: { id: string } }) {
+export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
+    const { id } = await params;
     const authUser = await getAuthUser(request);
     if (!authUser) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
     const conversation = await db.conversation.findUnique({
-      where: { id: params.id },
+      where: { id },
       include: { character: true },
     });
     if (!conversation) return NextResponse.json({ error: 'Not found' }, { status: 404 });
     if (conversation.userId !== authUser.userId) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
 
-    const { content } = await request.json();
+    const { content, persona: rawPersona } = await request.json();
     if (!content?.trim()) return NextResponse.json({ error: 'Message content is required' }, { status: 400 });
+    const persona = sanitizePersona(rawPersona);
 
     // Checked after validation so a malformed request does not consume quota.
     const burst = checkRateLimit(`chat:min:${authUser.userId}`, CHAT_LIMIT, CHAT_WINDOW_MS);
@@ -61,7 +78,7 @@ export async function POST(request: Request, { params }: { params: { id: string 
     }
 
     const userMessage = await db.message.create({
-      data: { conversationId: params.id, role: 'USER', content: content.trim() },
+      data: { conversationId: id, role: 'USER', content: content.trim() },
     });
 
     // Take the most RECENT turns: ordering ascending with `take` returned the
@@ -70,7 +87,7 @@ export async function POST(request: Request, { params }: { params: { id: string 
     // The message saved above is excluded because it is appended separately —
     // including it sent the user's line to the model twice.
     const recent = await db.message.findMany({
-      where: { conversationId: params.id, id: { not: userMessage.id } },
+      where: { conversationId: id, id: { not: userMessage.id } },
       orderBy: { createdAt: 'desc' },
       take: HISTORY_TURNS,
       select: { role: true, content: true },
@@ -87,7 +104,8 @@ export async function POST(request: Request, { params }: { params: { id: string 
               conversation.character,
               history,
               content.trim(),
-              conversation.aiModel
+              conversation.aiModel,
+              persona
             );
           } else {
             assistantContent = await streamMockResponse(controller, conversation.character, content.trim());
@@ -99,8 +117,19 @@ export async function POST(request: Request, { params }: { params: { id: string 
           assistantContent = await streamMockResponse(controller, conversation.character, content.trim());
         } finally {
           // Save assistant message
-          await db.message.create({ data: { conversationId: params.id, role: 'ASSISTANT', content: assistantContent } });
-          await db.conversation.update({ where: { id: params.id }, data: { updatedAt: new Date() } });
+          await db.message.create({ data: { conversationId: id, role: 'ASSISTANT', content: assistantContent } });
+          const clean = content.trim();
+          const affinity = conversation.relationshipMode ? await analyzeAffinityWithRust(clean) : null;
+          await db.conversation.update({
+            where: { id },
+            data: {
+              updatedAt: new Date(),
+              ...(affinity && {
+                romance: { increment: affinity.deltaRomance },
+                intimacy: { increment: affinity.deltaIntimacy },
+              }),
+            },
+          });
           // Two messages were stored this turn. The detail header reads this counter
           // on every card, so it is kept on the character rather than counted each time.
           await db.character.update({

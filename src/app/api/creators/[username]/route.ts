@@ -10,10 +10,11 @@ export const dynamic = 'force-dynamic';
  * (/profile/{username}). Only public characters are listed: a creator's private drafts
  * are not part of their public page.
  */
-export async function GET(_request: Request, { params }: { params: { username: string } }) {
+export async function GET(_request: Request, { params }: { params: Promise<{ username: string }> }) {
   try {
+    const { username } = await params;
     const creator = await db.user.findUnique({
-      where: { username: params.username },
+      where: { username },
       select: {
         id: true,
         username: true,

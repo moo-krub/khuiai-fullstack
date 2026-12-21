@@ -1,41 +1,53 @@
 'use client';
 import { useEffect, useRef, useState, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
+import Link from 'next/link';
+import {
+  Send, Loader2, ArrowLeft, Flag, BookOpen, PanelRight, Sparkles, MessageSquare, UserRound,
+} from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
 import { loginWithNext } from '@/lib/next-path';
 import { RelationshipPanel } from '@/components/chat/relationship-panel';
 import { ReportDialog } from '@/components/report-dialog';
 import { RoleplayText } from '@/components/chat/roleplay-text';
 import { MessageActions } from '@/components/chat/message-actions';
+import { PersonaSelector } from '@/components/persona-selector';
 import { spokenText } from '@/lib/rp-markup';
 import { speak, stopSpeaking } from '@/lib/speech';
 import { parseShortcuts, parseBannedWords, containsBannedWord, type Shortcut } from '@/lib/preferences';
 import { HiddenReply } from '@/components/chat/hidden-reply';
-import { notifyChatListChanged } from '@/lib/chat-events';
-import { Send, Loader2, ArrowLeft, Flag } from 'lucide-react';
-import Link from 'next/link';
+import {
+  PERSONA_CHANGED,
+  notifyChatListChanged,
+  notifyConversationUpdated,
+} from '@/lib/chat-events';
+import { getActivePersona, type StoredPersona } from '@/lib/persona';
 
 interface Message { id: string; role: string; content: string; createdAt: string; }
-interface Character { id: string; name: string; personality: string; background: string; greeting?: string | null; avatarUrl?: string | null; }
+interface Character {
+  id: string;
+  name: string;
+  personality: string;
+  background?: string | null;
+  greeting?: string | null;
+  avatarUrl?: string | null;
+  tagline?: string | null;
+}
 
 const EMOJI_LIST = ['🌸', '⚡', '🔮', '🌙', '✨', '💫', '🦋', '🌺', '🐉', '🦊'];
 
-/**
- * Fallback badge for the handful of characters with no picture. Derived from the id
- * so a character keeps the same emoji — an incrementing counter used to hand out
- * whichever emoji came next, so it changed with load order.
- */
+const STARTER_PROMPTS = [
+  { label: 'ทักทายอย่างเป็นกันเอง', text: '*ยิ้มและเดินเข้าไปทักทาย* "สวัสดีครับ/ค่ะ ยินดีที่ได้เจอกันนะ!"' },
+  { label: 'ชวนคุยเรื่องวันนี้', text: '*มองด้วยความสนใจ* "วันนี้เป็นยังไงบ้าง มีอะไรน่าสนุกเล่าให้ฟังไหม?"' },
+  { label: 'ทำความรู้จัก', text: '"เล่าเรื่องของเธอให้ฉันฟังหน่อยได้ไหม"' },
+];
+
 function getCharEmoji(id: string) {
   let hash = 0;
   for (let i = 0; i < id.length; i++) hash = (hash * 31 + id.charCodeAt(i)) % 1000003;
   return EMOJI_LIST[hash % EMOJI_LIST.length];
 }
 
-/**
- * The character's picture, matching what the discover cards show. This page used to
- * render only the emoji badge and never touched avatarUrl, so every character
- * appeared as an anonymous gradient circle once you opened the chat.
- */
 function CharacterAvatar({
   character,
   size,
@@ -56,15 +68,15 @@ function CharacterAvatar({
         style={box}
         draggable={false}
         onError={() => setFailed(true)}
-        className={`rounded-full object-cover bg-zinc-800 shadow-lg flex-shrink-0 ${className}`}
+        className={`flex-shrink-0 rounded-full bg-muted object-cover shadow-md ring-1 ring-border/60 ${className}`}
       />
     );
   }
 
   return (
     <div
-      style={{ ...box, fontSize: Math.round(size * 0.5) }}
-      className={`rounded-full bg-gradient-to-br from-purple-500 to-pink-500 flex items-center justify-center shadow-lg flex-shrink-0 ${className}`}
+      style={{ ...box, fontSize: Math.round(size * 0.45) }}
+      className={`flex flex-shrink-0 items-center justify-center rounded-full khui-gradient shadow-md ${className}`}
     >
       {getCharEmoji(character.id)}
     </div>
@@ -82,62 +94,183 @@ function ChatContent() {
   const [streaming, setStreaming] = useState(false);
   const [streamingText, setStreamingText] = useState('');
   const [loading, setLoading] = useState(true);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const [emptyState, setEmptyState] = useState(false);
   const [likedIds, setLikedIds] = useState<Set<string>>(new Set());
   const [reporting, setReporting] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
-  // Reader preferences. readingMode enlarges the prose, bannedWords hides a reply behind a
-  // tap rather than deleting it, and shortcuts fill the composer.
-  const readingMode = Boolean(user?.readingMode);
-  const bannedWords = parseBannedWords(user?.bannedWords);
-  const shortcuts: Shortcut[] = parseShortcuts(user?.shortcuts);
-  const charId = searchParams.get('character');
-  // "แชทใหม่" on the detail dialog asks for a fresh room instead of reopening the last one.
-  const wantsNewChat = searchParams.get('new') === '1';
-
-  useEffect(() => { messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, streamingText]);
+  const [readingModeOverride, setReadingModeOverride] = useState<boolean | null>(null);
+  const [desktopPanelOpen, setDesktopPanelOpen] = useState(true);
+  const [mobilePanelOpen, setMobilePanelOpen] = useState(false);
+  const [activePersona, setActivePersona] = useState<StoredPersona | null>(null);
+  const [personaModalOpen, setPersonaModalOpen] = useState(false);
+  const [relationToast, setRelationToast] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!charId) { router.push('/discover'); return; }
-    // The provider restores the token from localStorage in its own effect, so on the
-    // first pass token is still null even for a signed-in user. Deciding here before
-    // that settles bounced people straight back to the login page.
+    const sync = () => setActivePersona(getActivePersona());
+    sync();
+    window.addEventListener(PERSONA_CHANGED, sync);
+    return () => window.removeEventListener(PERSONA_CHANGED, sync);
+  }, []);
+
+  useEffect(() => {
+    if (!relationToast) return;
+    const t = setTimeout(() => setRelationToast(null), 2600);
+    return () => clearTimeout(t);
+  }, [relationToast]);
+
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+
+  const readingMode = readingModeOverride ?? Boolean(user?.readingMode);
+  const bannedWords = parseBannedWords(user?.bannedWords);
+  const shortcuts: Shortcut[] = parseShortcuts(user?.shortcuts);
+
+  const convParam = searchParams.get('conversation');
+  const charId = searchParams.get('character');
+  const wantsNewChat = searchParams.get('new') === '1';
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages, streamingText]);
+
+  // Auto-grow textarea height smoothly
+  useEffect(() => {
+    const el = composerRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 144)}px`;
+  }, [input]);
+
+  useEffect(() => {
     if (authLoading) return;
-    // Carry where they were headed, so signing in lands on this chat and not the
-    // marketing page.
-    if (!token) { router.push(loginWithNext()); return; }
+    if (!token) {
+      router.push(loginWithNext());
+      return;
+    }
+
+    let alive = true;
+    setLoading(true);
+    setEmptyState(false);
+    setMessages([]);
+    setCharacter(null);
+    setConversationId(null);
 
     const headers = { Authorization: `Bearer ${token}` };
-    Promise.all([
-      fetch(`/api/characters/${charId}`, { headers }).then(r => r.json()),
-      fetch('/api/conversations', { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ characterId: charId, newChat: wantsNewChat }) }).then(r => r.json()),
-    ]).then(([charData, convData]) => {
-      if (charData.character) setCharacter(charData.character);
-      if (convData.conversation) {
-        setConversationId(convData.conversation.id);
-        // A brand new room did not exist when the sidebar last loaded.
-        notifyChatListChanged();
-        return fetch(`/api/conversations/${convData.conversation.id}/messages`, { headers });
-      }
-    }).then(r => r?.json()).then(msgs => {
-      if (Array.isArray(msgs)) {
-        setMessages(msgs);
-        setLikedIds(new Set(msgs.filter((m: any) => m.likedAt).map((m: any) => m.id)));
-      }
-    }).catch(console.error)
-      .finally(() => setLoading(false));
-  }, [charId, token, authLoading]);
 
-  async function sendMessage(e: React.FormEvent) {
-    e.preventDefault();
-    if (!input.trim() || !conversationId || streaming) return;
-    const content = input.trim();
+    async function load() {
+      try {
+        // Case 1: Opening an existing conversation from Sidebar (?conversation=<id>)
+        if (convParam) {
+          const [convRes, msgsRes] = await Promise.all([
+            fetch(`/api/conversations/${convParam}`, { headers }).then((r) => (r.ok ? r.json() : null)),
+            fetch(`/api/conversations/${convParam}/messages`, { headers }).then((r) => (r.ok ? r.json() : [])),
+          ]);
+          if (!alive) return;
+          if (!convRes?.conversation) {
+            setEmptyState(true);
+            return;
+          }
+          const conv = convRes.conversation;
+          setConversationId(conv.id);
+          if (conv.character) {
+            setCharacter({
+              id: conv.character.id,
+              name: conv.character.name,
+              tagline: conv.character.tagline,
+              avatarUrl: conv.character.avatarUrl,
+              personality: conv.character.tagline || '',
+            });
+            // Hydrate full personality/greeting in the background
+            fetch(`/api/characters/${conv.character.id}`, { headers })
+              .then((r) => (r.ok ? r.json() : null))
+              .then((d) => {
+                if (alive && d?.character) setCharacter(d.character);
+              })
+              .catch(() => {});
+          }
+          if (Array.isArray(msgsRes)) {
+            setMessages(msgsRes);
+            setLikedIds(new Set(msgsRes.filter((m: any) => m.likedAt).map((m: any) => m.id)));
+          }
+          return;
+        }
+
+        // Case 2: Opening or starting a chat with a character (?character=<id>)
+        if (charId) {
+          const [charData, convData] = await Promise.all([
+            fetch(`/api/characters/${charId}`, { headers }).then((r) => r.json()),
+            fetch('/api/conversations', {
+              method: 'POST',
+              headers: { ...headers, 'Content-Type': 'application/json' },
+              body: JSON.stringify({ characterId: charId, newChat: wantsNewChat }),
+            }).then((r) => r.json()),
+          ]);
+          if (!alive) return;
+          if (charData.character) setCharacter(charData.character);
+          if (convData.conversation) {
+            setConversationId(convData.conversation.id);
+            notifyChatListChanged();
+            const msgs = await fetch(`/api/conversations/${convData.conversation.id}/messages`, { headers }).then((r) =>
+              r.ok ? r.json() : [],
+            );
+            if (!alive) return;
+            if (Array.isArray(msgs)) {
+              setMessages(msgs);
+              setLikedIds(new Set(msgs.filter((m: any) => m.likedAt).map((m: any) => m.id)));
+            }
+          }
+          return;
+        }
+
+        // Case 3: /chat with no query params -> open latest conversation or show sleek empty state
+        const list = await fetch('/api/conversations', { headers }).then((r) => (r.ok ? r.json() : []));
+        if (!alive) return;
+        if (Array.isArray(list) && list.length > 0) {
+          router.replace(`/chat?conversation=${list[0].id}`);
+          return;
+        }
+        setEmptyState(true);
+      } catch (err) {
+        console.error(err);
+        if (alive) setEmptyState(true);
+      } finally {
+        if (alive) setLoading(false);
+      }
+    }
+
+    load();
+    return () => {
+      alive = false;
+    };
+  }, [convParam, charId, wantsNewChat, token, authLoading, router]);
+
+  function insertMarkup(open: string, close: string, placeholder: string) {
+    const el = composerRef.current;
+    if (!el) {
+      setInput((prev) => `${prev}${prev ? ' ' : ''}${open}${placeholder}${close}`);
+      return;
+    }
+    const start = el.selectionStart ?? input.length;
+    const end = el.selectionEnd ?? input.length;
+    const selected = input.slice(start, end) || placeholder;
+    const next = `${input.slice(0, start)}${open}${selected}${close}${input.slice(end)}`;
+    setInput(next);
+    requestAnimationFrame(() => {
+      el.focus();
+      const cursorStart = start + open.length;
+      el.setSelectionRange(cursorStart, cursorStart + selected.length);
+    });
+  }
+
+  async function sendText(text: string) {
+    const content = text.trim();
+    if (!content || !conversationId || streaming) return;
     setInput('');
     const userMsg: Message = { id: Date.now().toString(), role: 'USER', content, createdAt: new Date().toISOString() };
-    setMessages(prev => [...prev, userMsg]);
+    setMessages((prev) => [...prev, userMsg]);
     setStreaming(true);
     setStreamingText('');
 
@@ -145,36 +278,64 @@ function ChatContent() {
       const res = await fetch(`/api/conversations/${conversationId}/messages`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ content }),
+        body: JSON.stringify({
+          content,
+          ...(activePersona
+            ? {
+                persona: {
+                  name: activePersona.name,
+                  pronouns: activePersona.pronouns,
+                  traits: activePersona.traits,
+                  bio: activePersona.bio,
+                },
+              }
+            : {}),
+        }),
       });
-      // Same reader as regenerate: stream-aware decoding plus a partial-line buffer, or a
-      // Thai character split across two chunks arrives corrupted.
       const full = await consumeStream(res);
       if (full) {
-        // Re-read the thread so both messages carry their real database ids; the optimistic
-        // ids above are timestamps, and liking a reply needs the id the server assigned.
+        notifyConversationUpdated(conversationId);
+        const warm = /รัก|ชอบ|คิดถึง|ยิ้ม|กอด|ห่วง|จูบ|น่ารัก|ขอบคุณ|หัวใจ|อ้อน|love|miss|hug|kiss|smile/i.test(content);
+        setRelationToast(`❤️ +${warm ? 12 : 6} โรแมนติก • 🔥 +${15 + (content.length > 40 ? 5 : 0)} สนิทสนม`);
         const fresh = await fetch(`/api/conversations/${conversationId}/messages`, {
           headers: { Authorization: `Bearer ${token}` },
-        }).then(r => (r.ok ? r.json() : null)).catch(() => null);
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null);
         if (Array.isArray(fresh)) {
           setMessages(fresh);
           setLikedIds(new Set(fresh.filter((m: any) => m.likedAt).map((m: any) => m.id)));
         } else {
-          setMessages(prev => [...prev, { id: Date.now().toString(), role: 'ASSISTANT', content: full, createdAt: new Date().toISOString() }]);
+          setMessages((prev) => [...prev, { id: Date.now().toString(), role: 'ASSISTANT', content: full, createdAt: new Date().toISOString() }]);
         }
       }
-    } catch (err) { console.error(err); }
-    finally { setStreaming(false); setStreamingText(''); }
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setStreaming(false);
+      setStreamingText('');
+    }
+  }
+
+  function sendMessage(e: React.FormEvent) {
+    e.preventDefault();
+    sendText(input);
+  }
+
+  function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      sendText(input);
+    }
   }
 
   async function toggleMessageLike(messageId: string) {
     if (!conversationId) return;
     const liked = likedIds.has(messageId);
-    // Optimistic, then reconciled: liking is idempotent server-side, so a double tap
-    // cannot double count.
-    setLikedIds(prev => {
+    setLikedIds((prev) => {
       const next = new Set(prev);
-      if (liked) next.delete(messageId); else next.add(messageId);
+      if (liked) next.delete(messageId);
+      else next.add(messageId);
       return next;
     });
     const res = await fetch(`/api/conversations/${conversationId}/messages/${messageId}/like`, {
@@ -182,9 +343,10 @@ function ChatContent() {
       headers: { Authorization: `Bearer ${token}` },
     });
     if (!res.ok) {
-      setLikedIds(prev => {
+      setLikedIds((prev) => {
         const next = new Set(prev);
-        if (liked) next.add(messageId); else next.delete(messageId);
+        if (liked) next.add(messageId);
+        else next.delete(messageId);
         return next;
       });
     }
@@ -194,14 +356,15 @@ function ChatContent() {
     if (!conversationId) return;
     const fresh = await fetch(`/api/conversations/${conversationId}/messages`, {
       headers: { Authorization: `Bearer ${token}` },
-    }).then(r => (r.ok ? r.json() : null)).catch(() => null);
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null);
     if (Array.isArray(fresh)) {
       setMessages(fresh);
       setLikedIds(new Set(fresh.filter((m: any) => m.likedAt).map((m: any) => m.id)));
     }
   }
 
-  /** Shared by send and regenerate: both read the same SSE wire format. */
   async function consumeStream(res: Response) {
     if (!res.body) return '';
     const reader = res.body.getReader();
@@ -230,10 +393,8 @@ function ChatContent() {
     stopSpeaking();
     setSpeakingId(null);
     setBusyId(messageId);
-    // Drop the old reply from view straight away, so the reader is not looking at the
-    // line being replaced while its replacement streams in underneath.
-    setMessages(prev => {
-      const at = prev.findIndex(m => m.id === messageId);
+    setMessages((prev) => {
+      const at = prev.findIndex((m) => m.id === messageId);
       return at === -1 ? prev : prev.slice(0, at);
     });
     setStreaming(true);
@@ -245,8 +406,9 @@ function ChatContent() {
       });
       if (!res.ok) { await reloadMessages(); return; }
       await consumeStream(res);
-    } catch (err) { console.error(err); }
-    finally {
+    } catch (err) {
+      console.error(err);
+    } finally {
       setStreaming(false);
       setStreamingText('');
       setBusyId(null);
@@ -266,8 +428,6 @@ function ChatContent() {
     setBusyId(null);
     setEditingId(null);
     if (!res.ok) return;
-    // The edit dropped the reply that answered the old wording, so ask for a new one
-    // against the edited message itself — posting the text again would store a duplicate.
     await reloadMessages();
     setStreaming(true);
     setStreamingText('');
@@ -277,183 +437,372 @@ function ChatContent() {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (stream.ok) await consumeStream(stream);
-    } catch (err) { console.error(err); }
-    finally { setStreaming(false); setStreamingText(''); await reloadMessages(); }
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setStreaming(false);
+      setStreamingText('');
+      await reloadMessages();
+    }
   }
 
   function toggleSpeak(messageId: string, content: string) {
     if (speakingId === messageId) { stopSpeaking(); setSpeakingId(null); return; }
-    // spokenText drops the markup and the inner thoughts — a thought is what the prose is
-    // withholding, so reading it aloud would give it away.
     const ok = speak(spokenText(content), () => setSpeakingId(null));
     setSpeakingId(ok ? messageId : null);
   }
 
-  if (authLoading || loading) return (
-    <div className="min-h-screen bg-zinc-950 flex items-center justify-center">
-      <Loader2 className="w-8 h-8 text-purple-400 animate-spin" />
-    </div>
-  );
+  if (authLoading || loading) {
+    return (
+      <div className="flex h-[calc(100svh-4rem)] items-center justify-center bg-background">
+        <Loader2 className="h-8 w-8 animate-spin text-[#F2572B]" />
+      </div>
+    );
+  }
+
+  if (emptyState) {
+    return (
+      <div className="flex h-[calc(100svh-4rem)] flex-col items-center justify-center bg-background px-4 text-center khui-ambient">
+        <span className="flex h-16 w-16 items-center justify-center rounded-3xl khui-gradient text-white shadow-xl shadow-[#F2572B]/25">
+          <MessageSquare className="h-7 w-7" />
+        </span>
+        <h2 className="mt-5 font-athiti text-2xl font-bold text-foreground">ยังไม่มีบทสนทนาที่เลือก</h2>
+        <p className="mt-2 max-w-sm font-athiti text-sm text-muted-foreground">
+          เลือกตัวละครที่ถูกใจจากหน้าสำรวจเพื่อเริ่มเล่นบทบาทสมมติได้เลย
+        </p>
+        <Link
+          href="/discover"
+          className="mt-6 inline-flex items-center gap-2 rounded-full khui-gradient px-7 py-2.5 font-athiti text-sm font-bold text-white shadow-lg shadow-[#F2572B]/25 transition-transform hover:scale-[1.03]"
+        >
+          <Sparkles className="h-4 w-4" />
+          ไปหน้าสำรวจตัวละคร
+        </Link>
+      </div>
+    );
+  }
 
   return (
-    <div className="flex h-screen bg-zinc-950">
-    <div className="flex min-w-0 flex-1 flex-col">
-      {/* Header */}
-      <div className="bg-zinc-900/80 border-b border-white/10 backdrop-blur-sm px-4 py-3 flex items-center gap-3">
-        <Link href="/discover" className="p-2 rounded-full hover:bg-white/5 transition-colors text-zinc-400 hover:text-white">
-          <ArrowLeft className="w-5 h-5" />
-        </Link>
-        {character && (
-          <>
-            <CharacterAvatar character={character} size={40} />
-            <div>
-              <h2 className="font-semibold font-athiti text-white">{character.name}</h2>
-              <p className="text-xs text-zinc-400 font-athiti truncate max-w-48">{character.personality.slice(0, 50)}</p>
-            </div>
-          </>
-        )}
-        {streaming && <div className="ml-auto flex items-center gap-2 text-xs text-purple-400 font-athiti"><div className="w-2 h-2 rounded-full bg-purple-400 animate-pulse" />กำลังพิมพ์...</div>}
-        {character && (
-          <button
-            onClick={() => setReporting(true)}
-            aria-label="รายงานตัวละคร"
-            title="รายงานตัวละคร"
-            className={`${streaming ? '' : 'ml-auto '}rounded-full p-2 text-zinc-500 transition-colors hover:bg-white/5 hover:text-white`}
-          >
-            <Flag className="h-4 w-4" />
-          </button>
-        )}
-      </div>
-
-      {/* Messages */}
-      <div className={`flex-1 overflow-y-auto px-4 py-6 w-full mx-auto ${readingMode ? 'max-w-2xl space-y-6 text-[15px] leading-loose' : 'max-w-3xl space-y-4'}`}>
-        {messages.length === 0 && character && (
-          <div className="text-center py-8">
-            <CharacterAvatar character={character} size={64} className="mx-auto mb-3" />
-            <p className="text-zinc-300 font-athiti text-lg font-semibold mb-1">{character.name}</p>
-            <p className="text-zinc-400 font-athiti text-sm">
-              {character.greeting
-                ? <RoleplayText text={character.greeting} />
-                : `สวัสดีครับ/ค่ะ! ฉันคือ${character.name} ยินดีที่ได้รู้จักนะ ✨`}
-            </p>
-          </div>
-        )}
-        {messages.map(msg => (
-          <div key={msg.id} className={`flex ${msg.role === 'USER' ? 'justify-end' : 'justify-start'}`}>
-            {msg.role !== 'USER' && character && (
-              <CharacterAvatar character={character} size={32} className="mr-2 mt-1" />
-            )}
-            <div className="group/msg flex items-end gap-1.5">
-              {editingId === msg.id ? (
-                <div className="w-full max-w-md rounded-2xl bg-zinc-800 p-3">
-                  <textarea
-                    value={editDraft}
-                    onChange={e => setEditDraft(e.target.value)}
-                    rows={3}
-                    autoFocus
-                    className="w-full resize-none rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 font-athiti text-sm text-white focus:border-purple-500/50 focus:outline-none"
-                  />
-                  <p className="mt-1 font-athiti text-[11px] text-zinc-500">
-                    แก้แล้วคำตอบเดิมจะถูกแทนที่ด้วยคำตอบใหม่
-                  </p>
-                  <div className="mt-2 flex gap-2">
-                    <button
-                      onClick={() => setEditingId(null)}
-                      className="flex-1 rounded-full border border-white/10 py-1.5 font-athiti text-xs text-zinc-300 hover:bg-white/5"
-                    >
-                      ยกเลิก
-                    </button>
-                    <button
-                      onClick={() => saveEdit(msg.id)}
-                      disabled={!editDraft.trim() || busyId === msg.id}
-                      className="flex-1 rounded-full bg-purple-600 py-1.5 font-athiti text-xs font-bold text-white hover:bg-purple-500 disabled:opacity-40"
-                    >
-                      {busyId === msg.id ? 'กำลังบันทึก...' : 'บันทึกและตอบใหม่'}
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <>
-                  <div className={`max-w-xs md:max-w-md lg:max-w-lg rounded-2xl px-4 py-3 ${
-                    msg.role === 'USER'
-                      ? 'bg-gradient-to-br from-purple-600 to-pink-600 text-white rounded-br-sm'
-                      : 'bg-zinc-800 text-zinc-100 rounded-bl-sm'
-                  }`}>
-                    {msg.role === 'USER' ? (
-                      <p className="whitespace-pre-wrap font-athiti text-sm leading-relaxed">{msg.content}</p>
-                    ) : containsBannedWord(msg.content, bannedWords) ? (
-                      <HiddenReply>
-                        <RoleplayText text={msg.content} />
-                      </HiddenReply>
-                    ) : (
-                      <RoleplayText text={msg.content} />
-                    )}
-                  </div>
-                  <MessageActions
-                    role={msg.role}
-                    content={msg.content}
-                    liked={likedIds.has(msg.id)}
-                    speaking={speakingId === msg.id}
-                    busy={busyId === msg.id}
-                    disabled={streaming}
-                    onLike={() => toggleMessageLike(msg.id)}
-                    onRegenerate={() => regenerate(msg.id)}
-                    onEdit={() => { setEditingId(msg.id); setEditDraft(msg.content); }}
-                    onSpeak={() => toggleSpeak(msg.id, msg.content)}
-                  />
-                </>
-              )}
-            </div>
-          </div>
-        ))}
-        {streaming && streamingText && (
-          <div className="flex justify-start">
-            {character && <CharacterAvatar character={character} size={32} className="mr-2 mt-1" />}
-            <div className="max-w-xs md:max-w-md lg:max-w-lg bg-zinc-800 rounded-2xl rounded-bl-sm px-4 py-3">
-              <RoleplayText text={streamingText} streaming />
-            </div>
-          </div>
-        )}
-        <div ref={messagesEndRef} />
-      </div>
-
-      {/* Input */}
-      <div className="bg-zinc-900/80 border-t border-white/10 backdrop-blur-sm px-4 py-4">
-        {shortcuts.length > 0 && (
-          <div className="mx-auto mb-2 flex max-w-3xl flex-wrap gap-1.5">
-            {shortcuts.map((s, i) => (
-              <button
-                key={i}
-                type="button"
-                onClick={() => setInput(prev => (prev ? `${prev} ${s.text}` : s.text))}
-                className="rounded-full border border-white/10 bg-zinc-800 px-3 py-1 font-athiti text-xs text-zinc-300 hover:border-white/25 hover:text-white"
-              >
-                {s.label}
-              </button>
-            ))}
-          </div>
-        )}
-        <form onSubmit={sendMessage} className="max-w-3xl mx-auto flex gap-3">
-          <input
-            type="text"
-            value={input}
-            onChange={e => setInput(e.target.value)}
-            disabled={streaming}
-            placeholder={`พิมพ์ข้อความถึง ${character?.name || 'ตัวละคร'}...`}
-            className="flex-1 px-4 py-3 bg-zinc-800 border border-white/10 rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-purple-500/50 focus:ring-1 focus:ring-purple-500/30 transition-all font-athiti disabled:opacity-50"
+    <div className="relative flex h-[calc(100svh-4rem)] overflow-hidden bg-background text-foreground">
+      {/* Subtle Ambient Character Backdrop */}
+      {character?.avatarUrl && (
+        <div className="pointer-events-none absolute inset-0 overflow-hidden">
+          <img
+            src={character.avatarUrl}
+            alt=""
+            aria-hidden="true"
+            className="h-full w-full scale-110 object-cover opacity-[0.06] blur-3xl dark:opacity-[0.11]"
           />
-          <button type="submit" disabled={streaming || !input.trim()}
-            className="p-3 bg-gradient-to-br from-purple-600 to-pink-600 rounded-xl text-white hover:opacity-90 transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-lg shadow-purple-500/20">
-            {streaming ? <Loader2 className="w-5 h-5 animate-spin" /> : <Send className="w-5 h-5" />}
-          </button>
-        </form>
+          <div className="absolute inset-0 bg-gradient-to-b from-background/70 via-background/80 to-background" />
+        </div>
+      )}
+
+      <div className="relative flex min-w-0 flex-1 flex-col">
+        {/* Chat Header */}
+        <header className="flex h-14 shrink-0 items-center gap-2.5 border-b border-border/60 bg-card/75 px-3 backdrop-blur-xl md:px-4">
+          <Link
+            href="/discover"
+            aria-label="กลับไปหน้าสำรวจ"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          >
+            <ArrowLeft className="h-4 w-4" />
+          </Link>
+
+          {character && (
+            <div className="flex min-w-0 items-center gap-2.5">
+              <div className="relative shrink-0">
+                <CharacterAvatar character={character} size={36} />
+                <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-card bg-emerald-500" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="truncate font-athiti text-sm font-bold text-foreground md:text-base leading-tight">
+                  {character.name}
+                </h2>
+                <p className="truncate font-athiti text-[11px] text-muted-foreground leading-tight">
+                  {streaming ? (
+                    <span className="inline-flex items-center gap-1 text-[#F2572B]">
+                      <span className="h-1.5 w-1.5 rounded-full bg-[#F2572B] animate-pulse" />
+                      กำลังตอบกลับ...
+                    </span>
+                  ) : (
+                    character.tagline || character.personality.slice(0, 50)
+                  )}
+                </p>
+              </div>
+            </div>
+          )}
+
+          <div className="ml-auto flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setReadingModeOverride(!readingMode)}
+              aria-label="สลับโหมดการอ่าน"
+              aria-pressed={readingMode}
+              title={readingMode ? 'ปิดโหมดการอ่าน' : 'เปิดโหมดการอ่าน (ตัวอักษรสบายตา)'}
+              className={`flex h-9 w-9 items-center justify-center rounded-full transition-colors ${
+                readingMode
+                  ? 'bg-[#F2572B]/15 text-[#F2572B]'
+                  : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+              }`}
+            >
+              <BookOpen className="h-4 w-4" />
+            </button>
+
+            {character && (
+              <button
+                type="button"
+                onClick={() => setReporting(true)}
+                aria-label="รายงานตัวละคร"
+                title="รายงานตัวละคร"
+                className="flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              >
+                <Flag className="h-4 w-4" />
+              </button>
+            )}
+
+            {conversationId && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setDesktopPanelOpen((v) => !v)}
+                  aria-label="แสดงหรือซ่อนข้อมูลความสัมพันธ์"
+                  title="ข้อมูลความสัมพันธ์และโมเดล"
+                  className={`hidden h-9 w-9 items-center justify-center rounded-full transition-colors desktop:flex ${
+                    desktopPanelOpen
+                      ? 'bg-[#F2572B]/15 text-[#F2572B]'
+                      : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+                  }`}
+                >
+                  <PanelRight className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMobilePanelOpen(true)}
+                  aria-label="เปิดข้อมูลความสัมพันธ์"
+                  title="ข้อมูลความสัมพันธ์และโมเดล"
+                  className="flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground desktop:hidden"
+                >
+                  <PanelRight className="h-4 w-4" />
+                </button>
+              </>
+            )}
+          </div>
+        </header>
+
+        {/* Messages Feed */}
+        <div
+          className={`mx-auto w-full flex-1 overflow-y-auto px-4 py-6 no-scrollbar ${
+            readingMode ? 'max-w-2xl space-y-6 text-[15px] leading-loose' : 'max-w-3xl space-y-4'
+          }`}
+        >
+          {messages.length === 0 && character && (
+            <div className="mx-auto max-w-lg py-6 text-center animate-slide-up">
+              <div className="rounded-3xl khui-glass p-6 shadow-xl">
+                <CharacterAvatar character={character} size={76} className="mx-auto mb-3 ring-2 ring-[#F2572B]/30" />
+                <p className="font-athiti text-xl font-bold text-foreground">{character.name}</p>
+                {character.tagline && (
+                  <p className="mt-0.5 font-athiti text-xs text-muted-foreground">{character.tagline}</p>
+                )}
+                <div className="mt-4 rounded-2xl bg-muted/45 p-4 text-left">
+                  <RoleplayText
+                    text={
+                      character.greeting ||
+                      `สวัสดีครับ/ค่ะ! ฉันคือ${character.name} ยินดีที่ได้รู้จักนะ ✨`
+                    }
+                  />
+                </div>
+              </div>
+
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                {STARTER_PROMPTS.map((sp) => (
+                  <button
+                    key={sp.label}
+                    type="button"
+                    onClick={() => sendText(sp.text)}
+                    disabled={streaming}
+                    className="rounded-full border border-border/80 bg-card/80 px-3.5 py-1.5 font-athiti text-xs font-medium text-foreground shadow-sm backdrop-blur-md transition-all hover:border-[#F2572B]/50 hover:bg-[#F2572B]/10 hover:text-[#F2572B] disabled:opacity-40"
+                  >
+                    {sp.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {messages.map((msg) => (
+            <div key={msg.id} className={`flex animate-fade-in ${msg.role === 'USER' ? 'justify-end' : 'justify-start'}`}>
+              {msg.role !== 'USER' && character && (
+                <CharacterAvatar character={character} size={32} className="mr-2.5 mt-1" />
+              )}
+              <div className="group/msg flex max-w-[85%] items-end gap-1.5 md:max-w-[78%]">
+                {editingId === msg.id ? (
+                  <div className="w-full min-w-[260px] max-w-md rounded-2xl border border-border bg-card p-3 shadow-lg">
+                    <textarea
+                      value={editDraft}
+                      onChange={(e) => setEditDraft(e.target.value)}
+                      rows={3}
+                      autoFocus
+                      className="w-full resize-none rounded-xl border border-border bg-background px-3 py-2 font-athiti text-sm text-foreground focus:border-[#F2572B]/50 focus:outline-none"
+                    />
+                    <p className="mt-1 font-athiti text-[11px] text-muted-foreground">
+                      แก้แล้วคำตอบเดิมจะถูกแทนที่ด้วยคำตอบใหม่
+                    </p>
+                    <div className="mt-2 flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setEditingId(null)}
+                        className="flex-1 rounded-full border border-border py-1.5 font-athiti text-xs font-semibold text-foreground hover:bg-accent"
+                      >
+                        ยกเลิก
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => saveEdit(msg.id)}
+                        disabled={!editDraft.trim() || busyId === msg.id}
+                        className="flex-1 rounded-full khui-gradient py-1.5 font-athiti text-xs font-bold text-white disabled:opacity-40"
+                      >
+                        {busyId === msg.id ? 'กำลังบันทึก...' : 'บันทึกและตอบใหม่'}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div
+                      className={`rounded-2xl px-4 py-3 shadow-sm ${
+                        msg.role === 'USER'
+                          ? 'rounded-br-sm khui-gradient text-white shadow-[#F2572B]/15'
+                          : 'rounded-bl-sm border border-border/70 bg-card/90 text-foreground backdrop-blur-md'
+                      }`}
+                    >
+                      {msg.role === 'USER' ? (
+                        <p className="whitespace-pre-wrap font-athiti text-sm leading-relaxed">{msg.content}</p>
+                      ) : containsBannedWord(msg.content, bannedWords) ? (
+                        <HiddenReply>
+                          <RoleplayText text={msg.content} />
+                        </HiddenReply>
+                      ) : (
+                        <RoleplayText text={msg.content} />
+                      )}
+                    </div>
+                    <MessageActions
+                      role={msg.role}
+                      content={msg.content}
+                      liked={likedIds.has(msg.id)}
+                      speaking={speakingId === msg.id}
+                      busy={busyId === msg.id}
+                      disabled={streaming}
+                      onLike={() => toggleMessageLike(msg.id)}
+                      onRegenerate={() => regenerate(msg.id)}
+                      onEdit={() => { setEditingId(msg.id); setEditDraft(msg.content); }}
+                      onSpeak={() => toggleSpeak(msg.id, msg.content)}
+                    />
+                  </>
+                )}
+              </div>
+            </div>
+          ))}
+
+          {streaming && streamingText && (
+            <div className="flex justify-start animate-fade-in">
+              {character && <CharacterAvatar character={character} size={32} className="mr-2.5 mt-1" />}
+              <div className="max-w-[85%] rounded-2xl rounded-bl-sm border border-border/70 bg-card/90 px-4 py-3 shadow-sm backdrop-blur-md md:max-w-[78%]">
+                <RoleplayText text={streamingText} streaming />
+              </div>
+            </div>
+          )}
+
+          <div ref={messagesEndRef} />
+        </div>
+
+        {/* 2027 Editorial Roleplay Composer */}
+        <div className="relative shrink-0 border-t border-border/60 bg-card/75 px-3 py-3 backdrop-blur-xl md:px-4">
+          {relationToast && (
+            <div className="pointer-events-none absolute -top-9 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border border-rose-500/30 bg-card/95 px-3.5 py-1 font-athiti text-[11px] font-bold text-foreground shadow-lg backdrop-blur-xl animate-slide-up">
+              {relationToast}
+            </div>
+          )}
+          <div className="mx-auto max-w-3xl">
+            {/* Syntax helpers + active persona + custom shortcuts */}
+            <div className="mb-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+              <button
+                type="button"
+                onClick={() => setPersonaModalOpen(true)}
+                className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 font-athiti text-[11px] font-bold transition-colors ${
+                  activePersona
+                    ? 'border-[#F2572B]/40 bg-[#F2572B]/12 text-[#F2572B]'
+                    : 'border-border/70 bg-muted/50 text-muted-foreground hover:border-[#F2572B]/40 hover:text-foreground'
+                }`}
+                title="เปลี่ยนตัวตนสวมบทบาทของคุณ"
+              >
+                <UserRound className="h-3 w-3" />
+                <span>{activePersona ? `${activePersona.emoji} ${activePersona.name}` : 'ตัวตนของคุณ'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => insertMarkup('*', '*', 'การกระทำ')}
+                className="shrink-0 rounded-full border border-border/70 bg-muted/50 px-2.5 py-1 font-athiti text-[11px] font-medium text-muted-foreground transition-colors hover:border-[#F2572B]/40 hover:text-foreground"
+              >
+                *การกระทำ*
+              </button>
+              <button
+                type="button"
+                onClick={() => insertMarkup('"', '"', 'คำพูด')}
+                className="shrink-0 rounded-full border border-border/70 bg-muted/50 px-2.5 py-1 font-athiti text-[11px] font-medium text-muted-foreground transition-colors hover:border-[#F2572B]/40 hover:text-foreground"
+              >
+                &ldquo;คำพูด&rdquo;
+              </button>
+              <button
+                type="button"
+                onClick={() => insertMarkup('[💭 ', ']', 'ความคิดในใจ')}
+                className="shrink-0 rounded-full border border-border/70 bg-muted/50 px-2.5 py-1 font-athiti text-[11px] font-medium text-muted-foreground transition-colors hover:border-[#F2572B]/40 hover:text-foreground"
+              >
+                [💭 ความคิด]
+              </button>
+              {shortcuts.map((s, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  onClick={() => setInput((prev) => (prev ? `${prev} ${s.text}` : s.text))}
+                  className="shrink-0 rounded-full border border-[#F2572B]/25 bg-[#F2572B]/10 px-2.5 py-1 font-athiti text-[11px] font-medium text-[#F2572B] transition-colors hover:bg-[#F2572B]/20"
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+
+            <form
+              onSubmit={sendMessage}
+              className="flex items-end gap-2 rounded-2xl border border-border/80 bg-background/85 p-1.5 shadow-sm transition-all focus-within:border-[#F2572B]/55 focus-within:ring-2 focus-within:ring-[#F2572B]/15"
+            >
+              <textarea
+                ref={composerRef}
+                rows={1}
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={handleKeyDown}
+                disabled={streaming}
+                placeholder={`พิมพ์ข้อความถึง ${character?.name || 'ตัวละคร'}... (Enter ส่ง • Shift+Enter ขึ้นบรรทัด)`}
+                className="max-h-36 min-h-[38px] flex-1 resize-none bg-transparent px-3 py-2 font-athiti text-sm text-foreground placeholder:text-muted-foreground focus:outline-none disabled:opacity-50"
+              />
+              <button
+                type="submit"
+                disabled={streaming || !input.trim()}
+                aria-label="ส่งข้อความ"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl khui-gradient text-white shadow-md shadow-[#F2572B]/25 transition-all hover:opacity-95 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                {streaming ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+              </button>
+            </form>
+          </div>
+        </div>
       </div>
-    </div>
 
       {conversationId && token && (
         <RelationshipPanel
           conversationId={conversationId}
           token={token}
+          desktopOpen={desktopPanelOpen}
+          mobileOpen={mobilePanelOpen}
+          onCloseMobile={() => setMobilePanelOpen(false)}
           onArchived={() => router.push('/discover')}
         />
       )}
@@ -466,13 +815,23 @@ function ChatContent() {
           onClose={() => setReporting(false)}
         />
       )}
+
+      {personaModalOpen && (
+        <PersonaSelector mode="modal" onClose={() => setPersonaModalOpen(false)} />
+      )}
     </div>
   );
 }
 
 export default function ChatPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-zinc-950 flex items-center justify-center"><Loader2 className="w-8 h-8 text-purple-400 animate-spin" /></div>}>
+    <Suspense
+      fallback={
+        <div className="flex h-[calc(100svh-4rem)] items-center justify-center bg-background">
+          <Loader2 className="h-8 w-8 animate-spin text-[#F2572B]" />
+        </div>
+      }
+    >
       <ChatContent />
     </Suspense>
   );

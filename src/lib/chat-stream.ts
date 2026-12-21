@@ -130,6 +130,13 @@ export async function openUpstream(
   return response as Response & { body: ReadableStream<Uint8Array> };
 }
 
+export interface PlayerPersona {
+  name: string;
+  pronouns?: string | null;
+  traits?: string | null;
+  bio?: string | null;
+}
+
 export interface PromptCharacter {
   name: string;
   personality: string;
@@ -184,7 +191,7 @@ const ADULT_DIRECTION = [
  * Empty parts are dropped rather than interpolated, because a null background used to put
  * the literal text "null" into the prompt.
  */
-export function buildSystemPrompt(character: PromptCharacter): string {
+export function buildSystemPrompt(character: PromptCharacter, persona?: PlayerPersona | null): string {
   const identity = [
     `คุณคือ ${character.name}`.trim(),
     character.personality?.trim() ? `บุคลิก: ${character.personality.trim()}` : null,
@@ -194,6 +201,16 @@ export function buildSystemPrompt(character: PromptCharacter): string {
   ].filter((part): part is string => Boolean(part));
 
   const sections = [identity.join('\n'), ROLEPLAY_DIRECTION];
+  if (persona?.name?.trim()) {
+    const personaLines = [
+      'ข้อมูลผู้สนทนา (ผู้เล่น):',
+      `- ชื่อ: ${persona.name.trim()}`,
+      persona.pronouns?.trim() ? `- สรรพนาม: ${persona.pronouns.trim()}` : null,
+      persona.traits?.trim() ? `- ลักษณะ/บทบาท: ${persona.traits.trim()}` : null,
+      persona.bio?.trim() ? `- ประวัติย่อ: ${persona.bio.trim()}` : null,
+    ].filter((part): part is string => Boolean(part));
+    sections.push(personaLines.join('\n'));
+  }
   if (character.isAdult) sections.push(ADULT_DIRECTION);
 
   return sections.join('\n\n');
@@ -204,9 +221,10 @@ export async function streamOpenAIResponse(
   character: PromptCharacter,
   messages: Array<{ role: string; content: string }>,
   userMessage: string,
-  preferredModel?: string | null
+  preferredModel?: string | null,
+  persona?: PlayerPersona | null
 ): Promise<string> {
-  const systemPrompt = buildSystemPrompt(character);
+  const systemPrompt = buildSystemPrompt(character, persona);
 
   const chain = modelChain(preferredModel);
   let response: (Response & { body: ReadableStream<Uint8Array> }) | undefined;

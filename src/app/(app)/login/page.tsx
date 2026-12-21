@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { afterLoginTarget } from '@/lib/next-path';
-import { LogIn, Eye, EyeOff } from 'lucide-react';
+import { LogIn, Eye, EyeOff, Sparkles } from 'lucide-react';
 
 export default function LoginPage() {
   const { login } = useAuth();
@@ -28,76 +28,90 @@ export default function LoginPage() {
     }
   }
 
+  function fillDemo() {
+    setEmail('user1@example.com');
+    setPassword('password123');
+    setError('');
+  }
+
   return (
-    <div className="min-h-screen bg-zinc-950 flex items-center justify-center px-4">
-      <div className="absolute inset-0">
-        <div className="absolute top-1/3 left-1/3 w-64 h-64 bg-purple-600/15 rounded-full blur-3xl" />
-        <div className="absolute bottom-1/3 right-1/3 w-64 h-64 bg-pink-600/15 rounded-full blur-3xl" />
-      </div>
-      <div className="relative w-full max-w-md">
-        <div className="bg-zinc-900 border border-white/10 rounded-3xl p-8 shadow-2xl">
-          <div className="text-center mb-8">
-            <div className="w-14 h-14 rounded-full bg-gradient-to-br from-purple-500 to-pink-500 flex items-center justify-center mx-auto mb-4 shadow-xl shadow-purple-500/30">
-              <LogIn className="w-7 h-7 text-white" />
+    <div className="relative flex min-h-[calc(100svh-4rem)] items-center justify-center bg-background px-4 py-10 khui-ambient">
+      <div className="relative w-full max-w-md animate-slide-up">
+        <div className="rounded-3xl khui-glass p-8 shadow-2xl">
+          <div className="mb-7 text-center">
+            <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl khui-gradient shadow-xl shadow-[#F2572B]/25">
+              <LogIn className="h-7 w-7 text-white" />
             </div>
-            <h1 className="text-2xl font-bold font-athiti text-white">เข้าสู่ระบบ</h1>
-            <p className="text-zinc-400 font-athiti mt-1 text-sm">ยินดีต้อนรับกลับ!</p>
+            <h1 className="font-athiti text-2xl font-bold text-foreground">เข้าสู่ระบบ</h1>
+            <p className="mt-1 font-athiti text-sm text-muted-foreground">ยินดีต้อนรับกลับสู่ Khui AI!</p>
           </div>
 
           {error && (
-            <div className="mb-4 px-4 py-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm font-athiti text-center">
+            <div className="mb-4 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-center font-athiti text-sm text-destructive">
               {error}
             </div>
           )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="block text-sm font-medium text-zinc-300 mb-1.5 font-athiti">อีเมล</label>
+              <label className="mb-1.5 block font-athiti text-sm font-medium text-foreground">อีเมล</label>
               <input
                 type="email"
                 value={email}
-                onChange={e => setEmail(e.target.value)}
+                onChange={(e) => setEmail(e.target.value)}
                 required
                 placeholder="your@email.com"
-                className="w-full px-4 py-3 bg-zinc-800 border border-white/10 rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-purple-500/50 focus:ring-1 focus:ring-purple-500/30 transition-all font-athiti"
+                className="w-full rounded-xl border border-border bg-background/80 px-4 py-3 font-athiti text-foreground placeholder:text-muted-foreground transition-all focus:border-[#F2572B]/60 focus:outline-none focus:ring-2 focus:ring-[#F2572B]/15"
               />
             </div>
             <div>
-              <label className="block text-sm font-medium text-zinc-300 mb-1.5 font-athiti">รหัสผ่าน</label>
+              <label className="mb-1.5 block font-athiti text-sm font-medium text-foreground">รหัสผ่าน</label>
               <div className="relative">
                 <input
                   type={showPwd ? 'text' : 'password'}
                   value={password}
-                  onChange={e => setPassword(e.target.value)}
+                  onChange={(e) => setPassword(e.target.value)}
                   required
                   placeholder="••••••••"
-                  className="w-full px-4 py-3 bg-zinc-800 border border-white/10 rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-purple-500/50 focus:ring-1 focus:ring-purple-500/30 transition-all pr-12 font-athiti"
+                  className="w-full rounded-xl border border-border bg-background/80 px-4 py-3 pr-12 font-athiti text-foreground placeholder:text-muted-foreground transition-all focus:border-[#F2572B]/60 focus:outline-none focus:ring-2 focus:ring-[#F2572B]/15"
                 />
-                <button type="button" onClick={() => setShowPwd(!showPwd)} className="absolute right-4 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white transition-colors">
-                  {showPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                <button
+                  type="button"
+                  onClick={() => setShowPwd(!showPwd)}
+                  aria-label={showPwd ? 'ซ่อนรหัสผ่าน' : 'แสดงรหัสผ่าน'}
+                  className="absolute right-4 top-1/2 -translate-y-1/2 text-muted-foreground transition-colors hover:text-foreground"
+                >
+                  {showPwd ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
               </div>
             </div>
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-3 bg-gradient-to-r from-purple-600 to-pink-600 rounded-xl text-white font-semibold font-athiti hover:opacity-90 transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-lg shadow-purple-500/20 mt-2"
+              className="mt-2 w-full rounded-xl khui-gradient py-3 font-athiti font-bold text-white shadow-lg shadow-[#F2572B]/25 transition-all hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {loading ? 'กำลังเข้าสู่ระบบ...' : 'เข้าสู่ระบบ'}
             </button>
           </form>
 
           <div className="mt-6 text-center">
-            <p className="text-zinc-400 text-sm font-athiti">
+            <p className="font-athiti text-sm text-muted-foreground">
               ยังไม่มีบัญชี?{' '}
-              <Link href="/register" className="text-purple-400 hover:text-purple-300 font-medium transition-colors">
+              <Link href="/register" className="font-semibold text-[#F2572B] hover:underline">
                 สมัครสมาชิกฟรี
               </Link>
             </p>
           </div>
 
-          <div className="mt-4 pt-4 border-t border-white/5 text-center">
-            <p className="text-xs text-zinc-600 font-athiti">ทดสอบ: user1@example.com / password123</p>
+          <div className="mt-5 border-t border-border/60 pt-4 text-center">
+            <button
+              type="button"
+              onClick={fillDemo}
+              className="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-muted/40 px-3.5 py-1.5 font-athiti text-xs font-medium text-muted-foreground transition-colors hover:border-[#F2572B]/40 hover:text-foreground"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-[#F2572B]" />
+              กรอกบัญชีทดสอบ (user1@example.com)
+            </button>
           </div>
         </div>
       </div>

@@ -20,13 +20,8 @@ export interface AuthCopy {
 }
 
 /**
- * The combined sign-in / sign-up form the live site serves at /{locale}/auth. This route
- * used to redirect to /login, so every localised call to action dropped the reader onto an
- * untranslated screen.
- *
- * Like /login and /register, the post-auth destination is read from window.location rather
- * than useSearchParams — that hook would force a Suspense boundary and break the
- * production prerender of this page.
+ * Combined sign-in / sign-up form served at /{locale}/auth.
+ * Reads post-auth destination from window.location via afterLoginTarget() (no useSearchParams).
  */
 export function AuthForm({ copy }: { copy: AuthCopy }) {
   const { login, register } = useAuth();
@@ -51,25 +46,26 @@ export function AuthForm({ copy }: { copy: AuthCopy }) {
   }
 
   return (
-    <div className="relative w-full max-w-md">
-      <div className="rounded-3xl border border-white/10 bg-zinc-900 p-8 shadow-2xl">
+    <div className="relative w-full max-w-md animate-slide-up">
+      <div className="rounded-3xl khui-glass p-8 shadow-2xl">
         <div className="mb-6 text-center">
-          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-purple-500 to-pink-500 shadow-xl shadow-purple-500/30">
+          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl khui-gradient shadow-xl shadow-[#F2572B]/25">
             <LogIn className="h-7 w-7 text-white" />
           </div>
-          <h1 className="font-athiti text-2xl font-bold text-white">{copy.heading}</h1>
-          <p className="mt-1 font-athiti text-sm text-zinc-400">{copy.subhead}</p>
+          <h1 className="font-athiti text-2xl font-bold text-foreground">{copy.heading}</h1>
+          <p className="mt-1 font-athiti text-sm text-muted-foreground">{copy.subhead}</p>
         </div>
 
-        {/* Both forms live on one route, so the toggle is a tab rather than a link. */}
-        <div className="mb-5 flex rounded-full bg-zinc-800 p-1">
+        <div className="mb-5 flex rounded-full border border-border/70 bg-muted/60 p-1">
           {(['signIn', 'signUp'] as const).map((key) => (
             <button
               key={key}
               type="button"
               onClick={() => { setMode(key); setError(''); }}
-              className={`flex-1 rounded-full py-2 font-athiti text-sm font-bold transition-colors ${
-                mode === key ? 'bg-zinc-700 text-white' : 'text-zinc-400 hover:text-zinc-200'
+              className={`flex-1 rounded-full py-2 font-athiti text-sm font-bold transition-all ${
+                mode === key
+                  ? 'khui-gradient text-white shadow-sm'
+                  : 'text-muted-foreground hover:text-foreground'
               }`}
             >
               {key === 'signIn' ? copy.signIn : copy.signUp}
@@ -78,7 +74,7 @@ export function AuthForm({ copy }: { copy: AuthCopy }) {
         </div>
 
         {error && (
-          <div className="mb-4 rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-center font-athiti text-sm text-red-400">
+          <div className="mb-4 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-center font-athiti text-sm text-destructive">
             {error}
           </div>
         )}
@@ -86,20 +82,20 @@ export function AuthForm({ copy }: { copy: AuthCopy }) {
         <form onSubmit={submit} className="space-y-4">
           {mode === 'signUp' && (
             <div>
-              <label className="mb-1.5 block font-athiti text-sm font-medium text-zinc-300">
+              <label className="mb-1.5 block font-athiti text-sm font-medium text-foreground">
                 {copy.displayNameLabel}
               </label>
               <input
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 required
-                className="w-full rounded-xl border border-white/10 bg-zinc-800 px-4 py-3 font-athiti text-white placeholder-zinc-500 transition-all focus:border-purple-500/50 focus:outline-none focus:ring-1 focus:ring-purple-500/30"
+                className="w-full rounded-xl border border-border bg-background/80 px-4 py-3 font-athiti text-foreground placeholder:text-muted-foreground transition-all focus:border-[#F2572B]/60 focus:outline-none focus:ring-2 focus:ring-[#F2572B]/15"
               />
             </div>
           )}
 
           <div>
-            <label className="mb-1.5 block font-athiti text-sm font-medium text-zinc-300">
+            <label className="mb-1.5 block font-athiti text-sm font-medium text-foreground">
               {copy.emailLabel}
             </label>
             <input
@@ -108,12 +104,12 @@ export function AuthForm({ copy }: { copy: AuthCopy }) {
               onChange={(e) => setEmail(e.target.value)}
               required
               placeholder="your@email.com"
-              className="w-full rounded-xl border border-white/10 bg-zinc-800 px-4 py-3 font-athiti text-white placeholder-zinc-500 transition-all focus:border-purple-500/50 focus:outline-none focus:ring-1 focus:ring-purple-500/30"
+              className="w-full rounded-xl border border-border bg-background/80 px-4 py-3 font-athiti text-foreground placeholder:text-muted-foreground transition-all focus:border-[#F2572B]/60 focus:outline-none focus:ring-2 focus:ring-[#F2572B]/15"
             />
           </div>
 
           <div>
-            <label className="mb-1.5 block font-athiti text-sm font-medium text-zinc-300">
+            <label className="mb-1.5 block font-athiti text-sm font-medium text-foreground">
               {copy.passwordLabel}
             </label>
             <div className="relative">
@@ -123,13 +119,13 @@ export function AuthForm({ copy }: { copy: AuthCopy }) {
                 onChange={(e) => setPassword(e.target.value)}
                 required
                 placeholder="••••••••"
-                className="w-full rounded-xl border border-white/10 bg-zinc-800 px-4 py-3 pr-11 font-athiti text-white placeholder-zinc-500 transition-all focus:border-purple-500/50 focus:outline-none focus:ring-1 focus:ring-purple-500/30"
+                className="w-full rounded-xl border border-border bg-background/80 px-4 py-3 pr-11 font-athiti text-foreground placeholder:text-muted-foreground transition-all focus:border-[#F2572B]/60 focus:outline-none focus:ring-2 focus:ring-[#F2572B]/15"
               />
               <button
                 type="button"
                 onClick={() => setShowPwd((v) => !v)}
                 aria-label={showPwd ? 'ซ่อนรหัสผ่าน' : 'แสดงรหัสผ่าน'}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-300"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground transition-colors hover:text-foreground"
               >
                 {showPwd ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>
@@ -139,7 +135,7 @@ export function AuthForm({ copy }: { copy: AuthCopy }) {
           <button
             type="submit"
             disabled={loading}
-            className="w-full rounded-xl bg-gradient-to-r from-purple-600 to-pink-600 py-3 font-athiti font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+            className="w-full rounded-xl khui-gradient py-3 font-athiti font-bold text-white shadow-lg shadow-[#F2572B]/25 transition-all hover:opacity-95 disabled:opacity-50"
           >
             {loading ? copy.submitting : mode === 'signIn' ? copy.signIn : copy.signUp}
           </button>
@@ -148,7 +144,7 @@ export function AuthForm({ copy }: { copy: AuthCopy }) {
         <button
           type="button"
           onClick={() => { setMode(mode === 'signIn' ? 'signUp' : 'signIn'); setError(''); }}
-          className="mt-4 w-full font-athiti text-sm text-purple-400 hover:text-purple-300"
+          className="mt-5 w-full font-athiti text-sm font-medium text-[#F2572B] hover:underline"
         >
           {mode === 'signIn' ? copy.switchToSignUp : copy.switchToSignIn}
         </button>

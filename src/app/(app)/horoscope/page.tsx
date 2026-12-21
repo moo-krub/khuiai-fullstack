@@ -1,6 +1,6 @@
 'use client';
 import { useState } from 'react';
-import { Loader2, Star } from 'lucide-react';
+import { Loader2, Star, Sparkles } from 'lucide-react';
 
 const SIGNS = [
   { id: 'aries', thaiName: 'เมษ', emoji: '♈', dates: '21 มี.ค. – 19 เม.ย.' },
@@ -17,7 +17,16 @@ const SIGNS = [
   { id: 'pisces', thaiName: 'มีน', emoji: '♓', dates: '19 ก.พ. – 20 มี.ค.' },
 ];
 
-interface HoroscopeData { sign: string; thaiName: string; title: string; description: string; luckyNumber: number; luckyColor: string; compatibility: string; advice: string; }
+interface HoroscopeData {
+  sign: string;
+  thaiName: string;
+  title: string;
+  description: string;
+  luckyNumber: number;
+  luckyColor: string;
+  compatibility: string;
+  advice: string;
+}
 
 export default function HoroscopePage() {
   const [selected, setSelected] = useState<string | null>(null);
@@ -34,75 +43,94 @@ export default function HoroscopePage() {
   }
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-white px-4 py-8">
-      <div className="max-w-4xl mx-auto">
-        <div className="text-center mb-10">
-          <div className="w-16 h-16 rounded-full bg-gradient-to-br from-violet-500 to-indigo-600 flex items-center justify-center mx-auto mb-4 shadow-xl shadow-violet-500/30">
-            <Star className="w-8 h-8 text-white" />
+    <div className="min-h-screen bg-background px-4 py-10 text-foreground khui-ambient">
+      <div className="mx-auto max-w-4xl">
+        <div className="mb-10 text-center">
+          <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-3xl khui-gradient shadow-xl shadow-[#F2572B]/25">
+            <Star className="h-8 w-8 text-white" />
           </div>
-          <h1 className="text-3xl font-bold font-athiti text-white mb-2">ดวงชะตาประจำวัน</h1>
-          <p className="text-zinc-400 font-athiti">เลือกราศีของคุณเพื่อดูดวงวันนี้</p>
+          <h1 className="font-athiti text-3xl font-bold tracking-tight text-foreground">ดวงชะตาประจำวัน</h1>
+          <p className="mt-1.5 font-athiti text-sm text-muted-foreground">เลือกราศีของคุณเพื่อเปิดคำทำนายวันนี้</p>
         </div>
 
         {/* Zodiac Grid */}
-        <div className="grid grid-cols-4 md:grid-cols-6 gap-3 mb-8">
-          {SIGNS.map(sign => (
-            <button key={sign.id} onClick={() => fetchHoroscope(sign.id)}
-              className={`p-3 rounded-2xl border transition-all hover:scale-105 text-center ${
-                selected === sign.id
-                  ? 'bg-violet-500/20 border-violet-500/50 shadow-lg shadow-violet-500/20'
-                  : 'bg-zinc-900 border-white/10 hover:border-white/20'
-              }`}>
-              <div className="text-2xl mb-1">{sign.emoji}</div>
-              <p className="text-xs font-semibold font-athiti text-white">{sign.thaiName}</p>
-            </button>
-          ))}
+        <div className="mb-8 grid grid-cols-3 gap-2.5 sm:grid-cols-4 md:grid-cols-6">
+          {SIGNS.map((sign) => {
+            const active = selected === sign.id;
+            return (
+              <button
+                key={sign.id}
+                type="button"
+                onClick={() => fetchHoroscope(sign.id)}
+                className={`rounded-2xl border p-3.5 text-center transition-all duration-200 hover:-translate-y-0.5 ${
+                  active
+                    ? 'border-[#F2572B]/60 bg-[#F2572B]/12 shadow-lg shadow-[#F2572B]/15'
+                    : 'border-border/70 bg-card/70 hover:border-[#F2572B]/35 hover:bg-accent/50'
+                }`}
+              >
+                <div className="mb-1 text-2xl">{sign.emoji}</div>
+                <p className={`font-athiti text-xs font-bold ${active ? 'text-[#F2572B]' : 'text-foreground'}`}>
+                  {sign.thaiName}
+                </p>
+              </button>
+            );
+          })}
         </div>
 
-        {/* Horoscope Result */}
         {loading && (
-          <div className="flex justify-center py-10">
-            <Loader2 className="w-8 h-8 text-violet-400 animate-spin" />
+          <div className="flex justify-center py-12">
+            <Loader2 className="h-8 w-8 animate-spin text-[#F2572B]" />
           </div>
         )}
 
         {!loading && data && (
-          <div className="bg-zinc-900 border border-violet-500/20 rounded-2xl p-6 shadow-xl shadow-violet-500/10">
-            <div className="flex items-center gap-3 mb-4">
-              <div className="text-4xl">{SIGNS.find(s => s.id === selected)?.emoji}</div>
+          <div className="rounded-3xl khui-glass p-6 shadow-2xl animate-slide-up md:p-8">
+            <div className="mb-5 flex items-center gap-3.5">
+              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-muted/60 text-3xl">
+                {SIGNS.find((s) => s.id === selected)?.emoji}
+              </div>
               <div>
-                <h2 className="text-xl font-bold font-athiti text-white">{data.title}</h2>
-                <p className="text-zinc-400 text-sm font-athiti">{SIGNS.find(s => s.id === selected)?.dates}</p>
+                <h2 className="font-athiti text-xl font-bold text-foreground md:text-2xl">{data.title}</h2>
+                <p className="font-athiti text-xs text-muted-foreground">
+                  {SIGNS.find((s) => s.id === selected)?.dates}
+                </p>
               </div>
             </div>
 
-            <p className="text-zinc-200 font-athiti leading-relaxed mb-6">{data.description}</p>
+            <p className="mb-6 font-athiti text-sm leading-relaxed text-foreground/90 md:text-base">
+              {data.description}
+            </p>
 
-            <div className="grid grid-cols-3 gap-4 mb-4">
-              <div className="bg-zinc-800 rounded-xl p-3 text-center">
-                <p className="text-xs text-zinc-500 font-athiti mb-1">เลขมงคล</p>
-                <p className="text-2xl font-bold text-yellow-400">{data.luckyNumber}</p>
+            <div className="mb-5 grid grid-cols-3 gap-3">
+              <div className="rounded-2xl border border-border/60 bg-muted/40 p-3.5 text-center">
+                <p className="mb-1 font-athiti text-xs text-muted-foreground">เลขมงคล</p>
+                <p className="font-barlow text-2xl font-bold text-amber-500">{data.luckyNumber}</p>
               </div>
-              <div className="bg-zinc-800 rounded-xl p-3 text-center">
-                <p className="text-xs text-zinc-500 font-athiti mb-1">สีมงคล</p>
-                <p className="text-sm font-bold text-purple-400 font-athiti">{data.luckyColor}</p>
+              <div className="rounded-2xl border border-border/60 bg-muted/40 p-3.5 text-center">
+                <p className="mb-1 font-athiti text-xs text-muted-foreground">สีมงคล</p>
+                <p className="font-athiti text-sm font-bold text-[#F2572B]">{data.luckyColor}</p>
               </div>
-              <div className="bg-zinc-800 rounded-xl p-3 text-center">
-                <p className="text-xs text-zinc-500 font-athiti mb-1">เข้ากันได้กับ</p>
-                <p className="text-xs font-bold text-pink-400 font-athiti">{data.compatibility}</p>
+              <div className="rounded-2xl border border-border/60 bg-muted/40 p-3.5 text-center">
+                <p className="mb-1 font-athiti text-xs text-muted-foreground">เข้ากันได้กับ</p>
+                <p className="font-athiti text-xs font-bold text-rose-500">{data.compatibility}</p>
               </div>
             </div>
 
-            <div className="bg-violet-500/10 border border-violet-500/20 rounded-xl p-4">
-              <p className="text-xs text-violet-400 font-athiti mb-1">คำแนะนำวันนี้ 💫</p>
-              <p className="text-zinc-200 font-athiti text-sm">{data.advice}</p>
+            <div className="rounded-2xl border border-[#F2572B]/25 bg-[#F2572B]/8 p-4">
+              <p className="mb-1 flex items-center gap-1.5 font-athiti text-xs font-bold text-[#F2572B]">
+                <Sparkles className="h-3.5 w-3.5" />
+                คำแนะนำวันนี้
+              </p>
+              <p className="font-athiti text-sm text-foreground/90">{data.advice}</p>
             </div>
           </div>
         )}
 
         {!loading && !data && (
-          <div className="text-center py-10 text-zinc-500 font-athiti">
-            <p>เลือกราศีของคุณด้านบนเพื่อดูดวง ⭐</p>
+          <div className="rounded-3xl border border-dashed border-border/80 bg-card/40 py-14 text-center">
+            <p className="font-athiti text-sm text-muted-foreground">
+              เลือกราศีของคุณด้านบนเพื่อเปิดคำทำนาย ⭐
+            </p>
           </div>
         )}
       </div>

@@ -16,12 +16,13 @@ async function ownedComment(commentId: string, userId: string) {
 }
 
 /** Reword your own comment. */
-export async function PATCH(request: Request, { params }: { params: { commentId: string } }) {
+export async function PATCH(request: Request, { params }: { params: Promise<{ commentId: string }> }) {
   try {
+    const { commentId } = await params;
     const authUser = await getAuthUser(request);
     if (!authUser) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-    const owned = await ownedComment(params.commentId, authUser.userId);
+    const owned = await ownedComment(commentId, authUser.userId);
     if (owned.error === 'notFound') return NextResponse.json({ error: 'Comment not found' }, { status: 404 });
     if (owned.error === 'forbidden') return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
 
@@ -33,7 +34,7 @@ export async function PATCH(request: Request, { params }: { params: { commentId:
     }
 
     const comment = await db.comment.update({
-      where: { id: params.commentId },
+      where: { id: commentId },
       data: { body },
       select: { id: true, body: true, likeCount: true, createdAt: true, updatedAt: true },
     });
@@ -52,13 +53,14 @@ export async function PATCH(request: Request, { params }: { params: { commentId:
  * responsible for what sits on their page, and waiting on a moderator to clear something
  * off it is not a reasonable position to put them in.
  */
-export async function DELETE(request: Request, { params }: { params: { commentId: string } }) {
+export async function DELETE(request: Request, { params }: { params: Promise<{ commentId: string }> }) {
   try {
+    const { commentId } = await params;
     const authUser = await getAuthUser(request);
     if (!authUser) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
     const comment = await db.comment.findUnique({
-      where: { id: params.commentId },
+      where: { id: commentId },
       select: {
         id: true,
         authorId: true,
@@ -72,7 +74,7 @@ export async function DELETE(request: Request, { params }: { params: { commentId
     if (!isAuthor && !isHost) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
 
     // Replies cascade with the row, per the schema relation.
-    await db.comment.delete({ where: { id: params.commentId } });
+    await db.comment.delete({ where: { id: commentId } });
 
     return NextResponse.json({ success: true, deletedBy: isAuthor ? 'author' : 'creator' });
   } catch (error) {

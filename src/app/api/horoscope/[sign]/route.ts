@@ -2,9 +2,10 @@ import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { logRouteError } from '@/lib/logger';
 
-export async function GET(request: Request, { params }: { params: { sign: string } }) {
+export async function GET(request: Request, { params }: { params: Promise<{ sign: string }> }) {
   try {
-    const sign = params.sign.toLowerCase();
+    const { sign: rawSign } = await params;
+    const sign = rawSign.toLowerCase();
     const data = await db.horoscope.findUnique({
       where: { sign },
       select: {

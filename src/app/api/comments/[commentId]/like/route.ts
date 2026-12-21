@@ -11,36 +11,37 @@ import { getAuthUser } from '@/lib/auth';
  * let concurrent requests collect the mission rewards more than once, so the count here is
  * derived from whether the insert actually happened.
  */
-export async function POST(request: Request, { params }: { params: { commentId: string } }) {
+export async function POST(request: Request, { params }: { params: Promise<{ commentId: string }> }) {
   try {
+    const { commentId } = await params;
     const authUser = await getAuthUser(request);
     if (!authUser) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
     const comment = await db.comment.findUnique({
-      where: { id: params.commentId },
+      where: { id: commentId },
       select: { id: true, likeCount: true },
     });
     if (!comment) return NextResponse.json({ error: 'Comment not found' }, { status: 404 });
 
     const likeCount = await db.$transaction(async (tx) => {
       const existing = await tx.commentLike.findUnique({
-        where: { userId_commentId: { userId: authUser.userId, commentId: params.commentId } },
+        where: { userId_commentId: { userId: authUser.userId, commentId } },
         select: { id: true },
       });
       // Already liked: idempotent, and the counter must not move.
       if (existing) {
         const current = await tx.comment.findUnique({
-          where: { id: params.commentId },
+          where: { id: commentId },
           select: { likeCount: true },
         });
         return current?.likeCount ?? 0;
       }
 
       await tx.commentLike.create({
-        data: { userId: authUser.userId, commentId: params.commentId },
+        data: { userId: authUser.userId, commentId },
       });
       const updated = await tx.comment.update({
-        where: { id: params.commentId },
+        where: { id: commentId },
         data: { likeCount: { increment: 1 } },
         select: { likeCount: true },
       });
@@ -54,19 +55,20 @@ export async function POST(request: Request, { params }: { params: { commentId: 
   }
 }
 
-export async function DELETE(request: Request, { params }: { params: { commentId: string } }) {
+export async function DELETE(request: Request, { params }: { params: Promise<{ commentId: string }> }) {
   try {
+    const { commentId } = await params;
     const authUser = await getAuthUser(request);
     if (!authUser) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
     const likeCount = await db.$transaction(async (tx) => {
       const existing = await tx.commentLike.findUnique({
-        where: { userId_commentId: { userId: authUser.userId, commentId: params.commentId } },
+        where: { userId_commentId: { userId: authUser.userId, commentId } },
         select: { id: true },
       });
       if (!existing) {
         const current = await tx.comment.findUnique({
-          where: { id: params.commentId },
+          where: { id: commentId },
           select: { likeCount: true },
         });
         return current?.likeCount ?? null;
@@ -74,7 +76,7 @@ export async function DELETE(request: Request, { params }: { params: { commentId
 
       await tx.commentLike.delete({ where: { id: existing.id } });
       const updated = await tx.comment.update({
-        where: { id: params.commentId },
+        where: { id: commentId },
         data: { likeCount: { decrement: 1 } },
         select: { likeCount: true },
       });
@@ -82,7 +84,7 @@ export async function DELETE(request: Request, { params }: { params: { commentId
       // rather than trusting the stored value.
       if (updated.likeCount < 0) {
         const fixed = await tx.comment.update({
-          where: { id: params.commentId },
+          where: { id: commentId },
           data: { likeCount: 0 },
           select: { likeCount: true },
         });

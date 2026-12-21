@@ -3,14 +3,15 @@ import { SITE_URL, alternateLanguages, getDictionary, isLocale, type Locale } fr
 import { PublicHeader } from '@/components/public-header';
 import { AuthForm } from './auth-form';
 
-export function generateMetadata({ params }: { params: { locale: string } }): Metadata {
-  if (!isLocale(params.locale)) return {};
-  const dict = getDictionary(params.locale);
+export async function generateMetadata({ params }: { params: Promise<{ locale: string }> }): Promise<Metadata> {
+  const { locale } = await params;
+  if (!isLocale(locale)) return {};
+  const dict = getDictionary(locale);
   return {
     title: dict.authTitle,
     description: dict.authSubhead,
     alternates: {
-      canonical: `${SITE_URL}/${params.locale}/auth`,
+      canonical: `${SITE_URL}/${locale}/auth`,
       languages: alternateLanguages('/auth'),
     },
   };
@@ -21,8 +22,9 @@ export function generateMetadata({ params }: { params: { locale: string } }): Me
  * which is untranslated — so a reader arriving from a localised call to action lost their
  * language on the way in.
  */
-export default function AuthPage({ params }: { params: { locale: string } }) {
-  const locale = (isLocale(params.locale) ? params.locale : 'th') as Locale;
+export default async function AuthPage({ params }: { params: Promise<{ locale: string }> }) {
+  const { locale: rawLocale } = await params;
+  const locale = (isLocale(rawLocale) ? rawLocale : 'th') as Locale;
   const dict = getDictionary(locale);
 
   return (

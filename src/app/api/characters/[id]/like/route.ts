@@ -9,13 +9,14 @@ import { isUniqueViolation } from '@/lib/user-identity';
  * like is a row keyed by (user, character) rather than a bare counter — a counter alone
  * would let the same account inflate it indefinitely.
  */
-export async function POST(request: Request, { params }: { params: { id: string } }) {
+export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
+    const { id } = await params;
     const authUser = await getAuthUser(request);
     if (!authUser) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
     const character = await db.character.findUnique({
-      where: { id: params.id },
+      where: { id },
       select: { id: true, isPublic: true, creatorId: true },
     });
     if (!character) return NextResponse.json({ error: 'Character not found' }, { status: 404 });
@@ -55,31 +56,32 @@ export async function POST(request: Request, { params }: { params: { id: string 
 }
 
 /** Remove a like. Also idempotent: un-liking twice is not an error. */
-export async function DELETE(request: Request, { params }: { params: { id: string } }) {
+export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
+    const { id } = await params;
     const authUser = await getAuthUser(request);
     if (!authUser) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
     const likeCount = await db.$transaction(async tx => {
       const removed = await tx.characterLike.deleteMany({
-        where: { userId: authUser.userId, characterId: params.id },
+        where: { userId: authUser.userId, characterId: id },
       });
       if (removed.count === 0) {
         const current = await tx.character.findUnique({
-          where: { id: params.id },
+          where: { id },
           select: { likeCount: true },
         });
         return current?.likeCount ?? null;
       }
       // Never let the cached counter go negative if it has drifted.
       const updated = await tx.character.update({
-        where: { id: params.id },
+        where: { id },
         data: { likeCount: { decrement: 1 } },
         select: { likeCount: true },
       });
       if (updated.likeCount < 0) {
         const fixed = await tx.character.update({
-          where: { id: params.id },
+          where: { id },
           data: { likeCount: 0 },
           select: { likeCount: true },
         });

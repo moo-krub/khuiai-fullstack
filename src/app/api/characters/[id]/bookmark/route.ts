@@ -5,13 +5,14 @@ import { getAuthUser } from '@/lib/auth';
 import { isUniqueViolation } from '@/lib/user-identity';
 
 /** Bookmark a character. Idempotent, and private characters stay off-limits. */
-export async function POST(request: Request, { params }: { params: { id: string } }) {
+export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
+    const { id } = await params;
     const authUser = await getAuthUser(request);
     if (!authUser) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
     const character = await db.character.findUnique({
-      where: { id: params.id },
+      where: { id },
       select: { id: true, isPublic: true, creatorId: true },
     });
     if (!character) return NextResponse.json({ error: 'Character not found' }, { status: 404 });
@@ -34,13 +35,14 @@ export async function POST(request: Request, { params }: { params: { id: string 
   }
 }
 
-export async function DELETE(request: Request, { params }: { params: { id: string } }) {
+export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
+    const { id } = await params;
     const authUser = await getAuthUser(request);
     if (!authUser) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
     await db.characterBookmark.deleteMany({
-      where: { userId: authUser.userId, characterId: params.id },
+      where: { userId: authUser.userId, characterId: id },
     });
 
     return NextResponse.json({ success: true, hasBookmarked: false });

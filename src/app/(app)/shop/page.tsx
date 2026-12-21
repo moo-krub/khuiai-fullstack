@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { loginWithNext } from '@/lib/next-path';
-import { Coins, ShoppingBag, Loader2, CheckCircle2 } from 'lucide-react';
+import { Coins, ShoppingBag, Loader2, CheckCircle2, Sparkles } from 'lucide-react';
 
 interface CoinPackage { id: string; coins: number; priceThb: number; bonus: number; label: string; }
 
@@ -16,9 +16,12 @@ export default function ShopPage() {
   const [successId, setSuccessId] = useState<string | null>(null);
 
   useEffect(() => {
-    fetch('/api/coins/packages').then(r => r.json()).then(data => {
-      if (Array.isArray(data)) setPackages(data);
-    }).finally(() => setLoading(false));
+    fetch('/api/coins/packages')
+      .then((r) => r.json())
+      .then((data) => {
+        if (Array.isArray(data)) setPackages(data);
+      })
+      .finally(() => setLoading(false));
   }, []);
 
   async function handlePurchase(pkg: CoinPackage) {
@@ -29,7 +32,6 @@ export default function ShopPage() {
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify({ packageId: pkg.id }),
     });
-    const data = await res.json();
     setPurchasing(null);
     if (res.ok) {
       setSuccessId(pkg.id);
@@ -38,78 +40,104 @@ export default function ShopPage() {
     }
   }
 
-  const PKG_COLORS = [
-    'border-zinc-700 hover:border-zinc-500',
-    'border-blue-500/30 hover:border-blue-500/60 bg-blue-500/5',
-    'border-purple-500/30 hover:border-purple-500/60 bg-purple-500/5',
-    'border-yellow-500/30 hover:border-yellow-500/60 bg-yellow-500/5',
-    'border-pink-500/30 hover:border-pink-500/60 bg-pink-500/5',
-    'border-red-500/30 hover:border-red-500/60 bg-red-500/5',
-  ];
-
   return (
-    <div className="min-h-screen bg-zinc-950 text-white px-4 py-8">
-      <div className="max-w-3xl mx-auto">
-        <div className="text-center mb-10">
-          <div className="w-16 h-16 rounded-full bg-gradient-to-br from-yellow-500 to-amber-500 flex items-center justify-center mx-auto mb-4 shadow-xl shadow-yellow-500/30">
-            <ShoppingBag className="w-8 h-8 text-white" />
+    <div className="min-h-screen bg-background px-4 py-10 text-foreground khui-ambient">
+      <div className="mx-auto max-w-4xl">
+        <div className="mb-10 text-center">
+          <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-3xl khui-gradient shadow-xl shadow-[#F2572B]/25">
+            <ShoppingBag className="h-8 w-8 text-white" />
           </div>
-          <h1 className="text-3xl font-bold font-athiti text-white mb-2">ร้านค้าเหรียญ</h1>
-          <p className="text-zinc-400 font-athiti">เติมเหรียญเพื่อส่ง Gift ให้ตัวละครที่ชอบ</p>
+          <h1 className="font-athiti text-3xl font-bold tracking-tight text-foreground">ร้านค้าเหรียญ</h1>
+          <p className="mt-1.5 font-athiti text-sm text-muted-foreground">
+            เติมคอยน์เพื่อส่งของขวัญและสนับสนุนครีเอเตอร์ที่ชื่นชอบ
+          </p>
           {user && (
-            <div className="inline-flex items-center gap-2 mt-3 px-4 py-2 bg-yellow-500/10 border border-yellow-500/20 rounded-full">
-              <Coins className="w-4 h-4 text-yellow-400" />
-              <span className="text-yellow-400 font-bold font-athiti">{user.coins.toLocaleString()} เหรียญ</span>
+            <div className="mt-4 inline-flex items-center gap-2 rounded-full border border-amber-500/30 bg-amber-500/10 px-5 py-2">
+              <Coins className="h-4 w-4 text-amber-500" />
+              <span className="font-athiti text-sm font-bold text-amber-600 dark:text-amber-400">
+                คงเหลือ {user.coins.toLocaleString()} คอยน์
+              </span>
             </div>
           )}
         </div>
 
         {loading ? (
-          <div className="flex justify-center py-20"><Loader2 className="w-8 h-8 text-yellow-400 animate-spin" /></div>
+          <div className="flex justify-center py-20">
+            <Loader2 className="h-8 w-8 animate-spin text-[#F2572B]" />
+          </div>
         ) : (
-          <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-4">
-            {packages.map((pkg, i) => (
-              <div key={pkg.id} className={`relative rounded-2xl border p-5 transition-all cursor-pointer ${PKG_COLORS[i % PKG_COLORS.length]}`}>
-                {pkg.label === 'ยอดนิยม' && (
-                  <div className="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-1 bg-gradient-to-r from-purple-600 to-pink-600 rounded-full text-xs text-white font-bold font-athiti">
-                    🔥 ยอดนิยม
-                  </div>
-                )}
-                <div className="text-center mb-4">
-                  <div className="text-4xl mb-2">🪙</div>
-                  <p className="text-2xl font-bold text-yellow-400 font-athiti">{pkg.coins.toLocaleString()}</p>
-                  {pkg.bonus > 0 && (
-                    <p className="text-xs text-green-400 font-athiti">+{pkg.bonus} bonus!</p>
-                  )}
-                  <p className="text-zinc-400 font-athiti text-sm mt-1">{pkg.label}</p>
-                </div>
-                <div className="text-center mb-4">
-                  <p className="text-lg font-bold text-white font-athiti">฿{pkg.priceThb}</p>
-                </div>
-                <button
-                  onClick={() => handlePurchase(pkg)}
-                  disabled={purchasing === pkg.id}
-                  className={`w-full py-2.5 rounded-xl text-sm font-semibold font-athiti transition-all ${
-                    successId === pkg.id
-                      ? 'bg-green-500/20 border border-green-500/40 text-green-400'
-                      : 'bg-gradient-to-r from-yellow-500 to-amber-500 text-white hover:opacity-90 shadow-lg shadow-yellow-500/20 disabled:opacity-50'
+          <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-3">
+            {packages.map((pkg) => {
+              const popular = pkg.label === 'ยอดนิยม';
+              const done = successId === pkg.id;
+              return (
+                <div
+                  key={pkg.id}
+                  className={`relative flex flex-col rounded-3xl p-6 transition-all duration-200 hover:-translate-y-1 hover:shadow-xl ${
+                    popular
+                      ? 'border-2 border-[#F2572B]/60 bg-card shadow-lg shadow-[#F2572B]/15'
+                      : 'khui-glass hover:border-amber-500/40'
                   }`}
                 >
-                  {purchasing === pkg.id ? (
-                    <span className="flex items-center justify-center gap-2"><Loader2 className="w-4 h-4 animate-spin" />กำลังซื้อ...</span>
-                  ) : successId === pkg.id ? (
-                    <span className="flex items-center justify-center gap-2"><CheckCircle2 className="w-4 h-4" />ซื้อสำเร็จ!</span>
-                  ) : (
-                    '🛒 ซื้อเลย (ทดสอบ)'
+                  {popular && (
+                    <div className="absolute -top-3 left-1/2 inline-flex -translate-x-1/2 items-center gap-1 rounded-full khui-gradient px-3.5 py-1 font-athiti text-xs font-bold text-white shadow-md">
+                      <Sparkles className="h-3 w-3" />
+                      ยอดนิยม
+                    </div>
                   )}
-                </button>
-              </div>
-            ))}
+
+                  <div className="mb-5 text-center">
+                    <div className="mb-2 text-4xl">🪙</div>
+                    <p className="font-barlow text-3xl font-bold text-foreground">
+                      {pkg.coins.toLocaleString()}
+                    </p>
+                    {pkg.bonus > 0 ? (
+                      <span className="mt-1 inline-block rounded-full bg-emerald-500/15 px-2.5 py-0.5 font-athiti text-xs font-bold text-emerald-500">
+                        โบนัส +{pkg.bonus.toLocaleString()}
+                      </span>
+                    ) : (
+                      <span className="mt-1 inline-block h-5" />
+                    )}
+                    <p className="mt-2 font-athiti text-sm text-muted-foreground">{pkg.label}</p>
+                  </div>
+
+                  <div className="mt-auto space-y-3 text-center">
+                    <p className="font-barlow text-xl font-bold text-amber-500">฿{pkg.priceThb}</p>
+                    <button
+                      type="button"
+                      onClick={() => handlePurchase(pkg)}
+                      disabled={purchasing === pkg.id}
+                      className={`w-full rounded-full py-2.5 font-athiti text-sm font-bold transition-all active:scale-[0.98] ${
+                        done
+                          ? 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-500'
+                          : 'khui-gradient text-white shadow-md shadow-[#F2572B]/20 hover:opacity-95 disabled:opacity-50'
+                      }`}
+                    >
+                      {purchasing === pkg.id ? (
+                        <span className="flex items-center justify-center gap-2">
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                          กำลังดำเนินการ...
+                        </span>
+                      ) : done ? (
+                        <span className="flex items-center justify-center gap-2">
+                          <CheckCircle2 className="h-4 w-4" />
+                          เติมสำเร็จ!
+                        </span>
+                      ) : (
+                        'เติมเลย (ทดสอบ)'
+                      )}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
 
-        <div className="mt-8 p-4 bg-zinc-900 border border-white/10 rounded-2xl text-center">
-          <p className="text-zinc-500 font-athiti text-sm">⚠️ นี่คือการ simulation เท่านั้น ไม่มีการชำระเงินจริง</p>
+        <div className="mt-8 rounded-2xl border border-border/60 bg-card/60 p-4 text-center">
+          <p className="font-athiti text-xs text-muted-foreground">
+            โหมดจำลอง (Simulation) เพื่อการทดสอบเท่านั้น — ไม่มีการตัดเงินจริง
+          </p>
         </div>
       </div>
     </div>

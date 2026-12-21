@@ -14,10 +14,36 @@ export async function GET(request: Request) {
         ...(search && { name: { contains: search } }),
       },
       orderBy: { chatCount: 'desc' },
-      take: 50,
-      select: { id: true, name: true, tagline: true, personality: true, background: true, greeting: true, avatarUrl: true, creatorId: true, isPublic: true, chatCount: true, isExclusive: true, badges: true, tags: true, createdAt: true },
+      take: 150,
+      select: {
+        id: true,
+        name: true,
+        tagline: true,
+        personality: true,
+        background: true,
+        greeting: true,
+        avatarUrl: true,
+        creatorId: true,
+        isPublic: true,
+        chatCount: true,
+        isExclusive: true,
+        isAdult: true,
+        badges: true,
+        tags: true,
+        relationshipStatus: true,
+        initialRomance: true,
+        initialIntimacy: true,
+        roleTemplate: true,
+        createdAt: true,
+        _count: { select: { quests: true } },
+      },
     });
-    return NextResponse.json(characters);
+    return NextResponse.json(
+      characters.map(({ _count, ...rest }) => ({
+        ...rest,
+        questCount: _count.quests,
+      })),
+    );
   } catch (error) {
     logRouteError('GET /api/characters', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });

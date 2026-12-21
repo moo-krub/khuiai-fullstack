@@ -64,8 +64,9 @@ async function loadCreator(rawUsername: string) {
   return { creator, characters, totals };
 }
 
-export async function generateMetadata({ params }: { params: { username: string } }): Promise<Metadata> {
-  const data = await loadCreator(params.username);
+export async function generateMetadata({ params }: { params: Promise<{ username: string }> }): Promise<Metadata> {
+  const { username } = await params;
+  const data = await loadCreator(username);
   if (!data) return { title: 'ไม่พบครีเอเตอร์ | Khui AI' };
   const name = data.creator.displayName ?? data.creator.username;
   return {
@@ -74,8 +75,9 @@ export async function generateMetadata({ params }: { params: { username: string 
   };
 }
 
-export default async function CreatorProfilePage({ params }: { params: { username: string } }) {
-  const data = await loadCreator(params.username);
+export default async function CreatorProfilePage({ params }: { params: Promise<{ username: string }> }) {
+  const { username } = await params;
+  const data = await loadCreator(username);
   if (!data) notFound();
 
   const { creator, characters, totals } = data;

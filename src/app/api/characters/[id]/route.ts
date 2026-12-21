@@ -3,11 +3,12 @@ import { db } from '@/lib/db';
 import { logRouteError } from '@/lib/logger';
 import { getAuthUser } from '@/lib/auth';
 
-export async function GET(request: Request, { params }: { params: { id: string } }) {
+export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
+    const { id } = await params;
     const authUser = await getAuthUser(request);
     const character = await db.character.findUnique({
-      where: { id: params.id },
+      where: { id },
       include: {
         creator: { select: { id: true, username: true, displayName: true, avatarUrl: true } },
         // Everything the detail view shows: the picture gallery it pages through, the
@@ -41,8 +42,30 @@ export async function GET(request: Request, { params }: { params: { id: string }
         ])
       : [null, null];
 
+    const moreFromCreator = character.creatorId
+      ? await db.character.findMany({
+          where: {
+            creatorId: character.creatorId,
+            isPublic: true,
+            id: { not: character.id },
+          },
+          orderBy: { chatCount: 'desc' },
+          take: 6,
+          select: {
+            id: true,
+            name: true,
+            tagline: true,
+            avatarUrl: true,
+            chatCount: true,
+            isAdult: true,
+            isExclusive: true,
+          },
+        })
+      : [];
+
     const payload = {
       ...character,
+      moreFromCreator,
       viewer: { hasLiked: Boolean(liked), hasBookmarked: Boolean(bookmarked) },
     };
 
@@ -53,12 +76,13 @@ export async function GET(request: Request, { params }: { params: { id: string }
   }
 }
 
-export async function PUT(request: Request, { params }: { params: { id: string } }) {
+export async function PUT(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
+    const { id } = await params;
     const authUser = await getAuthUser(request);
     if (!authUser) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-    const character = await db.character.findUnique({ where: { id: params.id } });
+    const character = await db.character.findUnique({ where: { id } });
     if (!character) return NextResponse.json({ error: 'Not found' }, { status: 404 });
     if (character.creatorId !== authUser.userId) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
 
@@ -75,7 +99,7 @@ export async function PUT(request: Request, { params }: { params: { id: string }
     const rawRoleTemplate = body.roleTemplate ?? body.role_template;
 
     const updated = await db.character.update({
-      where: { id: params.id },
+      where: { id },
       data: {
         ...(name && { name }),
         ...(personality && { personality }),
@@ -95,16 +119,17 @@ export async function PUT(request: Request, { params }: { params: { id: string }
   }
 }
 
-export async function DELETE(request: Request, { params }: { params: { id: string } }) {
+export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
+    const { id } = await params;
     const authUser = await getAuthUser(request);
     if (!authUser) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-    const character = await db.character.findUnique({ where: { id: params.id } });
+    const character = await db.character.findUnique({ where: { id } });
     if (!character) return NextResponse.json({ error: 'Not found' }, { status: 404 });
     if (character.creatorId !== authUser.userId) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
 
-    await db.character.delete({ where: { id: params.id } });
+    await db.character.delete({ where: { id } });
     return NextResponse.json({ success: true });
   } catch (error) {
     logRouteError('DELETE /api/characters/[id]', error);

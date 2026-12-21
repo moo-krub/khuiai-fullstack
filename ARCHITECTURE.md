@@ -2,12 +2,12 @@
 
 ## 🏗️ 1. Architecture Overview
 
-**Khui AI** is designed around a high-throughput, low-latency conversational architecture built with Next.js 14 App Router, Server-Sent Events (SSE), Prisma ORM, and client-side reactive state machines.
+**Khui AI** is engineered around a high-throughput, low-latency conversational architecture built with **Next.js 16.5 (App Router + Turbopack)**, **React 19.3**, **Server-Sent Events (SSE)**, **Prisma ORM 5.22**, and a **zero-dependency Native Rust Core Engine (`rust/khui-engine`)** running as a local HTTP/1.1 sidecar.
 
 ```mermaid
 graph TD
-    Client["Client Browser / Mobile Web (React 18)"]
-    Ingress["Next.js 14 Middleware & Edge Router"]
+    Client["Client Browser / Mobile Web (React 19.3)"]
+    Ingress["Next.js 16.5 Middleware & Turbopack Router"]
     
     subgraph CoreApplication["Application Runtime (Node.js 20+)"]
         AuthService["Auth & Token Version Guard (JWT)"]
@@ -25,6 +25,13 @@ graph TD
         MockStreamer["Deterministic Thai Mock Streamer"]
     end
     
+    subgraph RustSidecar["Native Rust Sidecar (127.0.0.1:4001)"]
+        RustHTTP["Multi-Threaded TCP/HTTP Server"]
+        RustRP["UTF-8 Roleplay AST Parser"]
+        RustAffinity["Thai/EN Emotion & Affinity Engine"]
+        RustBench["10k-Iter Live Benchmark"]
+    end
+
     subgraph DataTier["Persistence Layer"]
         Prisma["Prisma ORM Client"]
         Database[("SQLite / PostgreSQL Engine")]
@@ -35,6 +42,10 @@ graph TD
     RateLimitService --> SSEStreamer
     
     SSEStreamer --> PromptEngine
+    SSEStreamer -.->|"POST /analyze-affinity (250ms timeout + TS fallback)"| RustHTTP
+    RustHTTP --> RustRP
+    RustHTTP --> RustAffinity
+    RustHTTP --> RustBench
     PromptEngine --> OpenAI
     PromptEngine --> OpenRouter
     PromptEngine --> Ollama

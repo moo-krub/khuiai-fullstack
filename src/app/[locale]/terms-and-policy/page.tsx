@@ -2,20 +2,22 @@ import type { Metadata } from 'next';
 import { SITE_URL, alternateLanguages, getDictionary, isLocale, type Locale } from '@/lib/i18n';
 import { PublicHeader } from '@/components/public-header';
 
-export function generateMetadata({ params }: { params: { locale: string } }): Metadata {
-  if (!isLocale(params.locale)) return {};
-  const dict = getDictionary(params.locale);
+export async function generateMetadata({ params }: { params: Promise<{ locale: string }> }): Promise<Metadata> {
+  const { locale } = await params;
+  if (!isLocale(locale)) return {};
+  const dict = getDictionary(locale);
   return {
     title: dict.termsTitle,
     alternates: {
-      canonical: `${SITE_URL}/${params.locale}/terms-and-policy`,
+      canonical: `${SITE_URL}/${locale}/terms-and-policy`,
       languages: alternateLanguages('/terms-and-policy'),
     },
   };
 }
 
-export default function TermsPage({ params }: { params: { locale: string } }) {
-  const locale = (isLocale(params.locale) ? params.locale : 'th') as Locale;
+export default async function TermsPage({ params }: { params: Promise<{ locale: string }> }) {
+  const { locale: rawLocale } = await params;
+  const locale = (isLocale(rawLocale) ? rawLocale : 'th') as Locale;
   const dict = getDictionary(locale);
 
   return (

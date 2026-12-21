@@ -4,12 +4,13 @@ import { logRouteError } from '@/lib/logger';
 import { getAuthUser } from '@/lib/auth';
 import { isUniqueViolation } from '@/lib/user-identity';
 
-export async function POST(request: Request, { params }: { params: { id: string } }) {
+export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
+    const { id } = await params;
     const authUser = await getAuthUser(request);
     if (!authUser) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-    const mission = await db.mission.findUnique({ where: { id: params.id } });
+    const mission = await db.mission.findUnique({ where: { id } });
     if (!mission) return NextResponse.json({ error: 'Mission not found' }, { status: 404 });
 
     // Claim the mission before paying out. A conditional update, then a create
@@ -17,14 +18,14 @@ export async function POST(request: Request, { params }: { params: { id: string 
     // can transition the row to completed — check-then-write used to let
     // concurrent requests each collect the reward.
     const claimed = await db.userMission.updateMany({
-      where: { userId: authUser.userId, missionId: params.id, isCompleted: false },
+      where: { userId: authUser.userId, missionId: id, isCompleted: false },
       data: { isCompleted: true, completedAt: new Date() },
     });
 
     if (claimed.count === 0) {
       try {
         await db.userMission.create({
-          data: { userId: authUser.userId, missionId: params.id, isCompleted: true, completedAt: new Date() },
+          data: { userId: authUser.userId, missionId: id, isCompleted: true, completedAt: new Date() },
         });
       } catch (error) {
         if (isUniqueViolation(error)) {

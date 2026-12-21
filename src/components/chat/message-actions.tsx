@@ -5,9 +5,8 @@ import { speechSupported } from '@/lib/speech';
 import { plainText } from '@/lib/rp-markup';
 
 /**
- * The controls that hang off a message bubble. They stay hidden until the bubble is
- * hovered, so a long thread reads as prose rather than as rows of buttons — except for a
- * like that is already set, which has to stay visible to show its state.
+ * Controls hanging off a message bubble.
+ * Theme-aware and touch-friendly (softly visible on mobile, reveal on hover on desktop).
  */
 export function MessageActions({
   role,
@@ -51,16 +50,15 @@ export function MessageActions({
         <Action
           label={liked ? 'เลิกถูกใจข้อความนี้' : 'ถูกใจข้อความนี้'}
           onClick={onLike}
-          // A set like must not fade out with the rest, or its state is invisible.
           alwaysVisible={liked}
-          className={liked ? 'text-pink-400' : ''}
+          className={liked ? 'text-rose-500 hover:text-rose-400' : ''}
         >
           <Heart className={`h-3.5 w-3.5 ${liked ? 'fill-current' : ''}`} />
         </Action>
       )}
 
       <Action label={copied ? 'คัดลอกแล้ว' : 'คัดลอกข้อความ'} onClick={copy} alwaysVisible={copied}>
-        {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+        {copied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
       </Action>
 
       {isReply && onSpeak && speechSupported() && (
@@ -106,12 +104,15 @@ function Action({
 }) {
   return (
     <button
+      type="button"
       onClick={onClick}
       disabled={disabled}
       aria-label={label}
       title={label}
-      className={`rounded-full p-1.5 text-zinc-600 transition-all hover:text-zinc-200 disabled:opacity-30 ${
-        alwaysVisible ? 'opacity-100' : 'opacity-0 group-hover/msg:opacity-100 focus-visible:opacity-100'
+      className={`rounded-full p-1.5 text-muted-foreground transition-all hover:bg-muted/70 hover:text-foreground disabled:opacity-30 ${
+        alwaysVisible
+          ? 'opacity-100'
+          : 'opacity-65 sm:opacity-0 sm:group-hover/msg:opacity-100 focus-visible:opacity-100'
       } ${className}`}
     >
       {children}

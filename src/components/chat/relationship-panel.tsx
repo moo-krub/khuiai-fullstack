@@ -1,8 +1,11 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Heart, Flame, CalendarDays, MessageSquare, Archive, Cpu, NotebookPen, Check, User } from 'lucide-react';
+import {
+  Heart, Flame, CalendarDays, MessageSquare, Archive, Cpu, NotebookPen, Check, User, X, Sparkles, UserRound,
+} from 'lucide-react';
 import { compactNumber } from '@/lib/i18n';
+import { CONVERSATION_UPDATED } from '@/lib/chat-events';
 
 export interface ConversationState {
   id: string;
@@ -26,12 +29,6 @@ export interface ConversationState {
   } | null;
 }
 
-/**
- * Relationship tiers. The live site shows "ค่าความโรแมนติก 1100" with the bar around half
- * full, so the meter is not a percentage of 100 — it fills relative to the band the value
- * currently sits in. The real thresholds are a product decision we do not have yet, so
- * these are placeholders and the raw number is always shown next to the bar.
- */
 const TIERS = [
   { name: 'คนไม่รู้จัก', from: 0 },
   { name: 'คนรู้จัก', from: 500 },
@@ -55,10 +52,16 @@ export function RelationshipPanel({
   conversationId,
   token,
   onArchived,
+  desktopOpen = true,
+  mobileOpen = false,
+  onCloseMobile,
 }: {
   conversationId: string;
   token: string;
   onArchived?: () => void;
+  desktopOpen?: boolean;
+  mobileOpen?: boolean;
+  onCloseMobile?: () => void;
 }) {
   const [state, setState] = useState<ConversationState | null>(null);
   const [models, setModels] = useState<string[]>([]);
@@ -70,12 +73,21 @@ export function RelationshipPanel({
 
   const headers = { Authorization: `Bearer ${token}` };
 
+  const loadConversation = useCallback(() => {
+    fetch(`/api/conversations/${conversationId}`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((conv) => {
+        if (conv?.conversation) {
+          setState(conv.conversation);
+        }
+      })
+      .catch(() => {});
+  }, [conversationId, token]);
+
   useEffect(() => {
     let alive = true;
     Promise.all([
       fetch(`/api/conversations/${conversationId}`, { headers }).then((r) => (r.ok ? r.json() : null)),
-      // The selectable models are whatever the server's chain is; hardcoding a list here
-      // would go stale the moment AI_MODEL or AI_FALLBACK_MODELS changes.
       fetch('/api/ai/models').then((r) => (r.ok ? r.json() : null)),
     ])
       .then(([conv, modelList]) => {
@@ -97,6 +109,23 @@ export function RelationshipPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conversationId, token]);
 
+  useEffect(() => {
+    function onUpdated(e: Event) {
+      const detail = (e as CustomEvent<{ conversationId?: string }>).detail;
+      if (!detail?.conversationId || detail.conversationId === conversationId) {
+        loadConversation();
+      }
+    }
+    window.addEventListener(CONVERSATION_UPDATED, onUpdated);
+    return () => window.removeEventListener(CONVERSATION_UPDATED, onUpdated);
+  }, [conversationId, loadConversation]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(''), 2500);
+    return () => clearTimeout(t);
+  }, [notice]);
+
   async function patch(body: Record<string, unknown>, message?: string) {
     setSaving(true);
     const res = await fetch(`/api/conversations/${conversationId}`, {
@@ -115,167 +144,234 @@ export function RelationshipPanel({
     return data.conversation;
   }
 
-  if (!state) {
-    return (
-      <aside className="hidden w-80 min-w-80 border-l border-white/10 bg-zinc-900/40 desktop:block">
-        <div className="flex h-40 items-center justify-center">
-          <span className="h-5 w-5 animate-spin rounded-full border-2 border-zinc-700 border-t-zinc-400" />
-        </div>
-      </aside>
-    );
-  }
-
-  const romance = tierOf(state.romance);
-  const intimacy = tierOf(state.intimacy);
-  const archived = Boolean(state.archivedAt);
-
-  return (
-    <aside className="hidden w-80 min-w-80 overflow-y-auto border-l border-white/10 bg-zinc-900/40 desktop:block">
-      <div className="space-y-5 p-4">
-        {/* Who you are talking to */}
-        {state.character && (
-          <div className="flex flex-col items-center text-center">
-            {state.character.avatarUrl ? (
-              <img
-                src={state.character.avatarUrl}
-                alt={state.character.name}
-                className="h-24 w-24 rounded-2xl object-cover"
-              />
-            ) : (
-              <span className="flex h-24 w-24 items-center justify-center rounded-2xl bg-zinc-800">
-                <User className="h-8 w-8 text-zinc-500" />
-              </span>
-            )}
-            <p className="mt-2 font-athiti text-sm font-bold text-white">{state.character.name}</p>
-            {state.character.tagline && (
-              <p className="font-athiti text-xs text-zinc-500">{state.character.tagline}</p>
-            )}
-            <Link
-              href={`/chat?character=${state.character.id}&new=1`}
-              className="mt-2 rounded-full border border-white/15 px-3 py-1 font-athiti text-[11px] font-bold text-zinc-300 hover:bg-white/5"
-            >
-              แชทใหม่
-            </Link>
-          </div>
-        )}
-
-        {/* Relationship meters */}
-        <div className="space-y-3 rounded-2xl border border-white/10 bg-zinc-800/40 p-3">
-          {state.relationshipStatus && (
-            <p className="font-athiti text-xs text-zinc-400">
-              สถานะ: <span className="font-bold text-white">{state.relationshipStatus}</span>
-            </p>
-          )}
-          <Meter
-            icon={<Heart className="h-3.5 w-3.5 text-pink-400" />}
-            label="ค่าความโรแมนติก"
-            raw={state.romance}
-            tier={romance}
-            barClass="bg-gradient-to-r from-pink-500 to-rose-400"
-          />
-          <Meter
-            icon={<Flame className="h-3.5 w-3.5 text-orange-400" />}
-            label="ค่าความสนิทสนม"
-            raw={state.intimacy}
-            tier={intimacy}
-            barClass="bg-gradient-to-r from-orange-500 to-amber-400"
-          />
-        </div>
-
-        {/* Chat facts */}
-        <div className="grid grid-cols-2 gap-2">
-          <Fact icon={<CalendarDays className="h-4 w-4" />} value={`${state.daysChatting}`} label="วันที่คุยกัน" />
-          <Fact
-            icon={<MessageSquare className="h-4 w-4" />}
-            value={compactNumber(state.messageCount)}
-            label="ข้อความ"
-          />
-        </div>
-
-        {/* Relationship mode */}
-        <button
-          onClick={() => patch({ relationship_mode: !state.relationshipMode })}
-          className="flex w-full items-center justify-between rounded-2xl border border-white/10 bg-zinc-800/40 px-3 py-2.5 text-left hover:border-white/25"
-        >
-          <span className="font-athiti text-xs text-zinc-300">โหมดความสัมพันธ์</span>
-          <span
-            className={`flex h-5 w-9 items-center rounded-full px-0.5 transition-colors ${
-              state.relationshipMode ? 'justify-end bg-[#F2572B]' : 'justify-start bg-zinc-600'
-            }`}
-          >
-            <span className="h-4 w-4 rounded-full bg-white" />
-          </span>
-        </button>
-
-        {/* Model picker */}
-        {models.length > 0 && (
-          <div className="rounded-2xl border border-white/10 bg-zinc-800/40 p-3">
-            <p className="mb-2 flex items-center gap-1.5 font-athiti text-xs font-bold text-zinc-400">
-              <Cpu className="h-3.5 w-3.5" />
-              โมเดลที่ใช้ในแชทนี้
-            </p>
-            <div className="space-y-1">
-              <ModelOption
-                label={`ค่าเริ่มต้น${defaultModel ? ` (${defaultModel})` : ''}`}
-                selected={!state.aiModel}
-                onClick={() => patch({ ai_model: null }, 'กลับไปใช้โมเดลค่าเริ่มต้น')}
-              />
-              {models.map((m) => (
-                <ModelOption
-                  key={m}
-                  label={m}
-                  selected={state.aiModel === m}
-                  onClick={() => patch({ ai_model: m }, `เปลี่ยนเป็น ${m}`)}
+  const content = !state ? (
+    <div className="flex h-40 items-center justify-center">
+      <span className="h-5 w-5 animate-spin rounded-full border-2 border-muted-foreground/30 border-t-[#F2572B]" />
+    </div>
+  ) : (
+    (() => {
+      const romance = tierOf(state.romance);
+      const intimacy = tierOf(state.intimacy);
+      const trustScore = Math.min(100, Math.round((state.romance + state.intimacy) / 40 + state.messageCount * 2));
+      const archived = Boolean(state.archivedAt);
+      return (
+        <div className="space-y-4 p-4">
+          {state.character && (
+            <div className="flex flex-col items-center text-center">
+              {state.character.avatarUrl ? (
+                <img
+                  src={state.character.avatarUrl}
+                  alt={state.character.name}
+                  className="h-24 w-24 rounded-2xl object-cover ring-1 ring-border/70 shadow-lg"
                 />
-              ))}
+              ) : (
+                <span className="flex h-24 w-24 items-center justify-center rounded-2xl bg-muted">
+                  <User className="h-8 w-8 text-muted-foreground" />
+                </span>
+              )}
+              <p className="mt-2.5 font-athiti text-base font-bold text-foreground">{state.character.name}</p>
+              {state.character.tagline && (
+                <p className="mt-0.5 line-clamp-2 font-athiti text-xs text-muted-foreground">{state.character.tagline}</p>
+              )}
+              <Link
+                href={`/chat?character=${state.character.id}&new=1`}
+                onClick={onCloseMobile}
+                className="mt-2.5 rounded-full border border-border/80 bg-muted/40 px-4 py-1 font-athiti text-xs font-bold text-foreground transition-colors hover:border-[#F2572B]/40 hover:bg-accent"
+              >
+                + แชทใหม่
+              </Link>
+            </div>
+          )}
+
+          {/* Relationship meters */}
+          <div className="space-y-3.5 rounded-2xl border border-border/60 bg-muted/35 p-3.5">
+            {state.relationshipStatus && (
+              <p className="font-athiti text-xs text-muted-foreground">
+                สถานะ: <span className="font-bold text-foreground">{state.relationshipStatus}</span>
+              </p>
+            )}
+            <Meter
+              icon={<Heart className="h-3.5 w-3.5 text-rose-500" />}
+              label="ค่าความโรแมนติก"
+              raw={state.romance}
+              tier={romance}
+              barClass="bg-gradient-to-r from-rose-500 to-pink-400"
+            />
+            <Meter
+              icon={<Flame className="h-3.5 w-3.5 text-[#F2572B]" />}
+              label="ค่าความสนิทสนม"
+              raw={state.intimacy}
+              tier={intimacy}
+              barClass="bg-gradient-to-r from-[#EE4036] to-[#FAAF40]"
+            />
+            <div>
+              <div className="mb-1.5 flex items-center justify-between font-athiti text-xs">
+                <span className="flex items-center gap-1.5 text-muted-foreground">
+                  <Sparkles className="h-3.5 w-3.5 text-amber-500" />
+                  ความไว้ใจและแรงดึงดูด
+                </span>
+                <span className="font-barlow font-bold text-foreground">{trustScore}%</span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-amber-500 to-emerald-400 transition-all duration-500 ease-out"
+                  style={{ width: `${Math.max(4, trustScore)}%` }}
+                />
+              </div>
             </div>
           </div>
-        )}
 
-        {/* Notes */}
-        <div className="rounded-2xl border border-white/10 bg-zinc-800/40 p-3">
-          <p className="mb-2 flex items-center gap-1.5 font-athiti text-xs font-bold text-zinc-400">
-            <NotebookPen className="h-3.5 w-3.5" />
-            บันทึกของฉัน
-          </p>
-          <textarea
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            rows={4}
-            placeholder="จดอะไรก็ได้เกี่ยวกับแชทนี้"
-            className="w-full resize-none rounded-xl border border-white/10 bg-zinc-900 px-2.5 py-2 font-athiti text-xs text-white placeholder-zinc-600 focus:border-[#F2572B]/50 focus:outline-none"
-          />
+          {state.character?.roleTemplate && (
+            <div className="rounded-2xl border border-[#F2572B]/25 bg-[#F2572B]/8 p-3">
+              <p className="mb-1 flex items-center gap-1.5 font-athiti text-[11px] font-bold text-[#F2572B]">
+                <UserRound className="h-3 w-3" />
+                บทบาทของคุณในเรื่องนี้
+              </p>
+              <p className="line-clamp-3 font-athiti text-[11px] leading-relaxed text-foreground/90">
+                {state.character.roleTemplate}
+              </p>
+            </div>
+          )}
+
+          {/* Chat facts */}
+          <div className="grid grid-cols-2 gap-2">
+            <Fact icon={<CalendarDays className="h-4 w-4 text-[#F2572B]" />} value={`${state.daysChatting}`} label="วันที่คุยกัน" />
+            <Fact
+              icon={<MessageSquare className="h-4 w-4 text-amber-500" />}
+              value={compactNumber(state.messageCount)}
+              label="ข้อความ"
+            />
+          </div>
+
+          {/* Relationship mode */}
           <button
-            onClick={async () => {
-              const updated = await patch({ notes }, 'บันทึกแล้ว');
-              if (updated) setSavedNotes(notes);
-            }}
-            disabled={saving || notes === savedNotes}
-            className="mt-2 w-full rounded-full bg-zinc-700 py-1.5 font-athiti text-xs font-bold text-white hover:bg-zinc-600 disabled:opacity-40"
+            type="button"
+            onClick={() => patch({ relationship_mode: !state.relationshipMode })}
+            className="flex w-full items-center justify-between rounded-2xl border border-border/60 bg-muted/35 px-3.5 py-2.5 text-left transition-colors hover:border-[#F2572B]/40"
           >
-            {notes === savedNotes ? 'บันทึกไว้แล้ว' : saving ? 'กำลังบันทึก...' : 'บันทึก'}
+            <span className="font-athiti text-xs font-semibold text-foreground">โหมดความสัมพันธ์</span>
+            <span
+              className={`flex h-5 w-9 items-center rounded-full px-0.5 transition-colors ${
+                state.relationshipMode ? 'justify-end bg-[#F2572B]' : 'justify-start bg-muted-foreground/35'
+              }`}
+            >
+              <span className="h-4 w-4 rounded-full bg-white shadow-sm" />
+            </span>
           </button>
+
+          {/* Model picker */}
+          {models.length > 0 && (
+            <div className="rounded-2xl border border-border/60 bg-muted/35 p-3">
+              <p className="mb-2 flex items-center gap-1.5 font-athiti text-xs font-bold text-muted-foreground">
+                <Cpu className="h-3.5 w-3.5" />
+                โมเดลที่ใช้ในแชทนี้
+              </p>
+              <div className="space-y-1">
+                <ModelOption
+                  label={`ค่าเริ่มต้น${defaultModel ? ` (${defaultModel})` : ''}`}
+                  selected={!state.aiModel}
+                  onClick={() => patch({ ai_model: null }, 'กลับไปใช้โมเดลค่าเริ่มต้น')}
+                />
+                {models.map((m) => (
+                  <ModelOption
+                    key={m}
+                    label={m}
+                    selected={state.aiModel === m}
+                    onClick={() => patch({ ai_model: m }, `เปลี่ยนเป็น ${m}`)}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Notes */}
+          <div className="rounded-2xl border border-border/60 bg-muted/35 p-3">
+            <p className="mb-2 flex items-center gap-1.5 font-athiti text-xs font-bold text-muted-foreground">
+              <NotebookPen className="h-3.5 w-3.5" />
+              บันทึกของฉัน
+            </p>
+            <textarea
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              rows={3}
+              placeholder="จดความทรงจำหรือพล็อตเรื่อง..."
+              className="w-full resize-none rounded-xl border border-border/70 bg-background/80 px-2.5 py-2 font-athiti text-xs text-foreground placeholder:text-muted-foreground focus:border-[#F2572B]/50 focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={async () => {
+                const updated = await patch({ notes }, 'บันทึกแล้ว');
+                if (updated) setSavedNotes(notes);
+              }}
+              disabled={saving || notes === savedNotes}
+              className="mt-2 w-full rounded-full bg-secondary py-1.5 font-athiti text-xs font-bold text-foreground transition-colors hover:bg-accent disabled:opacity-40"
+            >
+              {notes === savedNotes ? 'บันทึกไว้แล้ว' : saving ? 'กำลังบันทึก...' : 'บันทึก'}
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={async () => {
+              const updated = await patch({ archived: !archived }, archived ? 'เอาออกจากที่จัดเก็บ' : 'จัดเก็บแชทแล้ว');
+              if (updated && !archived) onArchived?.();
+            }}
+            className="flex w-full items-center justify-center gap-1.5 rounded-full border border-border/70 py-2 font-athiti text-xs font-bold text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          >
+            <Archive className="h-3.5 w-3.5" />
+            {archived ? 'เอาออกจากที่จัดเก็บ' : 'จัดเก็บแชทนี้'}
+          </button>
+
+          {notice && (
+            <p className="flex items-center justify-center gap-1 font-athiti text-xs font-medium text-emerald-500 animate-fade-in">
+              <Check className="h-3.5 w-3.5" />
+              {notice}
+            </p>
+          )}
         </div>
+      );
+    })()
+  );
 
-        <button
-          onClick={async () => {
-            const updated = await patch({ archived: !archived }, archived ? 'เอาออกจากที่จัดเก็บ' : 'จัดเก็บแชทแล้ว');
-            if (updated && !archived) onArchived?.();
-          }}
-          className="flex w-full items-center justify-center gap-1.5 rounded-full border border-white/10 py-2 font-athiti text-xs font-bold text-zinc-300 hover:bg-white/5"
+  return (
+    <>
+      {/* Desktop Collapsible Side Panel */}
+      {desktopOpen && (
+        <aside className="hidden w-80 min-w-80 overflow-y-auto border-l border-border/60 bg-card/55 backdrop-blur-xl desktop:block no-scrollbar">
+          {content}
+        </aside>
+      )}
+
+      {/* Mobile / Tablet Slide-over Drawer */}
+      {mobileOpen && (
+        <div
+          className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-sm animate-fade-in desktop:hidden"
+          onClick={onCloseMobile}
+          role="presentation"
         >
-          <Archive className="h-3.5 w-3.5" />
-          {archived ? 'เอาออกจากที่จัดเก็บ' : 'จัดเก็บแชทนี้'}
-        </button>
-
-        {notice && (
-          <p className="flex items-center justify-center gap-1 font-athiti text-xs text-emerald-400">
-            <Check className="h-3 w-3" />
-            {notice}
-          </p>
-        )}
-      </div>
-    </aside>
+          <aside
+            className="flex h-full w-80 max-w-[88vw] flex-col overflow-y-auto border-l border-border/70 bg-card shadow-2xl no-scrollbar"
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label="ข้อมูลความสัมพันธ์และตั้งค่าแชท"
+          >
+            <div className="sticky top-0 z-10 flex items-center justify-between border-b border-border/60 bg-card/90 px-4 py-3 backdrop-blur-md">
+              <span className="font-athiti text-sm font-bold text-foreground">ความสัมพันธ์ &amp; โมเดล</span>
+              <button
+                type="button"
+                onClick={onCloseMobile}
+                aria-label="ปิด"
+                className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            {content}
+          </aside>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -294,18 +390,20 @@ function Meter({
 }) {
   return (
     <div>
-      <div className="mb-1 flex items-center justify-between font-athiti text-xs">
-        <span className="flex items-center gap-1 text-zinc-400">
+      <div className="mb-1.5 flex items-center justify-between font-athiti text-xs">
+        <span className="flex items-center gap-1.5 text-muted-foreground">
           {icon}
           {label}
         </span>
-        {/* The raw value, because the bar is relative to the current tier, not to 100. */}
-        <span className="font-bold text-white">{raw.toLocaleString('th-TH')}</span>
+        <span className="font-barlow font-bold text-foreground">{raw.toLocaleString('th-TH')}</span>
       </div>
-      <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-700">
-        <div className={`h-full rounded-full ${barClass}`} style={{ width: `${tier.percent}%` }} />
+      <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+        <div
+          className={`h-full rounded-full transition-all duration-500 ease-out ${barClass}`}
+          style={{ width: `${Math.max(2, tier.percent)}%` }}
+        />
       </div>
-      <p className="mt-1 font-athiti text-[10px] text-zinc-500">
+      <p className="mt-1 font-athiti text-[10px] text-muted-foreground">
         {tier.name}
         {tier.next ? ` → ${tier.next}` : ''}
       </p>
@@ -315,10 +413,10 @@ function Meter({
 
 function Fact({ icon, value, label }: { icon: React.ReactNode; value: string; label: string }) {
   return (
-    <div className="rounded-2xl border border-white/10 bg-zinc-800/40 p-3 text-center">
-      <span className="mx-auto mb-1 flex justify-center text-zinc-500">{icon}</span>
-      <p className="font-athiti text-sm font-bold text-white">{value}</p>
-      <p className="font-athiti text-[10px] text-zinc-500">{label}</p>
+    <div className="rounded-2xl border border-border/60 bg-muted/35 p-3 text-center">
+      <span className="mx-auto mb-1 flex justify-center">{icon}</span>
+      <p className="font-barlow text-sm font-bold text-foreground">{value}</p>
+      <p className="font-athiti text-[10px] text-muted-foreground">{label}</p>
     </div>
   );
 }
@@ -334,9 +432,12 @@ function ModelOption({
 }) {
   return (
     <button
+      type="button"
       onClick={onClick}
-      className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left font-barlow text-[11px] transition-colors ${
-        selected ? 'bg-[#F2572B]/15 text-white' : 'text-zinc-400 hover:bg-white/5'
+      className={`flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left font-barlow text-[11px] transition-colors ${
+        selected
+          ? 'bg-[#F2572B]/15 font-semibold text-foreground ring-1 ring-[#F2572B]/30'
+          : 'text-muted-foreground hover:bg-accent hover:text-foreground'
       }`}
     >
       <span className="truncate">{label}</span>

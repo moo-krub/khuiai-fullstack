@@ -33,13 +33,14 @@ async function ownedMessage(conversationId: string, messageId: string, userId: s
  */
 export async function PATCH(
   request: Request,
-  { params }: { params: { id: string; messageId: string } }
+  { params }: { params: Promise<{ id: string; messageId: string }> }
 ) {
   try {
+    const { id, messageId } = await params;
     const authUser = await getAuthUser(request);
     if (!authUser) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-    const owned = await ownedMessage(params.id, params.messageId, authUser.userId);
+    const owned = await ownedMessage(id, messageId, authUser.userId);
     if (owned.error === 'notFound') return NextResponse.json({ error: 'Message not found' }, { status: 404 });
     if (owned.error === 'forbidden') return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     if (owned.message.role !== 'USER') {
@@ -55,12 +56,12 @@ export async function PATCH(
 
     const [message, dropped] = await db.$transaction([
       db.message.update({
-        where: { id: params.messageId },
+        where: { id: messageId },
         data: { content },
         select: { id: true, role: true, content: true, likedAt: true, createdAt: true },
       }),
       db.message.deleteMany({
-        where: { conversationId: params.id, createdAt: { gt: owned.message.createdAt } },
+        where: { conversationId: id, createdAt: { gt: owned.message.createdAt } },
       }),
     ]);
 
@@ -74,18 +75,19 @@ export async function PATCH(
 /** Remove a message, and anything that followed from it. */
 export async function DELETE(
   request: Request,
-  { params }: { params: { id: string; messageId: string } }
+  { params }: { params: Promise<{ id: string; messageId: string }> }
 ) {
   try {
+    const { id, messageId } = await params;
     const authUser = await getAuthUser(request);
     if (!authUser) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-    const owned = await ownedMessage(params.id, params.messageId, authUser.userId);
+    const owned = await ownedMessage(id, messageId, authUser.userId);
     if (owned.error === 'notFound') return NextResponse.json({ error: 'Message not found' }, { status: 404 });
     if (owned.error === 'forbidden') return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
 
     const removed = await db.message.deleteMany({
-      where: { conversationId: params.id, createdAt: { gte: owned.message.createdAt } },
+      where: { conversationId: id, createdAt: { gte: owned.message.createdAt } },
     });
 
     return NextResponse.json({ success: true, removed: removed.count });

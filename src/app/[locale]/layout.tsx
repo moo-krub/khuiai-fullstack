@@ -7,34 +7,36 @@ export function generateStaticParams() {
   return LOCALES.map(locale => ({ locale }));
 }
 
-export function generateMetadata({ params }: { params: { locale: string } }): Metadata {
-  if (!isLocale(params.locale)) return {};
-  const dict = getDictionary(params.locale);
+export async function generateMetadata({ params }: { params: Promise<{ locale: string }> }): Promise<Metadata> {
+  const { locale } = await params;
+  if (!isLocale(locale)) return {};
+  const dict = getDictionary(locale);
   return {
     title: dict.siteTitle,
     description: dict.siteDescription,
     alternates: {
-      canonical: `${SITE_URL}/${params.locale}`,
+      canonical: `${SITE_URL}/${locale}`,
       languages: alternateLanguages('/'),
     },
     openGraph: {
       title: dict.siteTitle,
       description: dict.siteDescription,
-      url: `${SITE_URL}/${params.locale}`,
+      url: `${SITE_URL}/${locale}`,
       type: 'website',
-      locale: HTML_LANG[params.locale],
+      locale: HTML_LANG[locale],
     },
   };
 }
 
-export default function LocaleLayout({
+export default async function LocaleLayout({
   children,
   params,
 }: {
   children: React.ReactNode;
-  params: { locale: string };
+  params: Promise<{ locale: string }>;
 }) {
+  const { locale } = await params;
   // An unknown segment must 404 rather than render an English page at a bogus URL.
-  if (!isLocale(params.locale)) notFound();
+  if (!isLocale(locale)) notFound();
   return <div className="min-h-[100svh] bg-background">{children}</div>;
 }

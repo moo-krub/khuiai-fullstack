@@ -38,14 +38,15 @@ async function loadCharacter(id: string) {
 export async function generateMetadata({
   params,
 }: {
-  params: { locale: string; id: string };
+  params: Promise<{ locale: string; id: string }>;
 }): Promise<Metadata> {
-  if (!isLocale(params.locale)) return {};
-  const dict = getDictionary(params.locale);
-  const character = await loadCharacter(params.id);
+  const { locale, id } = await params;
+  if (!isLocale(locale)) return {};
+  const dict = getDictionary(locale);
+  const character = await loadCharacter(id);
   if (!character) return { title: dict.notFound };
 
-  const url = `${SITE_URL}/${params.locale}/character/${character.id}`;
+  const url = `${SITE_URL}/${locale}/character/${character.id}`;
   const title = `${character.name} | ${dict.characterTitleSuffix}`;
   const description = character.tagline || character.greeting || character.personality.slice(0, 160);
 
@@ -68,10 +69,11 @@ export async function generateMetadata({
   };
 }
 
-export default async function CharacterPage({ params }: { params: { locale: string; id: string } }) {
-  const locale = (isLocale(params.locale) ? params.locale : 'th') as Locale;
+export default async function CharacterPage({ params }: { params: Promise<{ locale: string; id: string }> }) {
+  const { locale: rawLocale, id } = await params;
+  const locale = (isLocale(rawLocale) ? rawLocale : 'th') as Locale;
   const dict = getDictionary(locale);
-  const character = await loadCharacter(params.id);
+  const character = await loadCharacter(id);
   if (!character) notFound();
 
   const tagRows = await db.tag.findMany({ select: { key: true, label: true } });

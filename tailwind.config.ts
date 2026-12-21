@@ -10,6 +10,7 @@ const config: Config = {
   theme: {
     extend: {
       screens: {
+        tablet: '768px',
         desktop: '1024px',
       },
       fontFamily: {
@@ -55,6 +56,11 @@ const config: Config = {
           gold: '#FFB800',
           'gold-light': '#e7c98a',
           'gold-dark': '#A8652F',
+          ember: '#F2572B',
+          coral: '#EE4036',
+          amber: '#FAAF40',
+          obsidian: '#09090B',
+          surface: '#141417',
           dark: '#0e0e0e',
           card: '#19191a',
           border: '#27272a',
@@ -79,11 +85,21 @@ const config: Config = {
           '0%': { transform: 'translateX(-100%)' },
           '100%': { transform: 'translateX(100%)' },
         },
+        'fade-in': {
+          '0%': { opacity: '0' },
+          '100%': { opacity: '1' },
+        },
+        'slide-up': {
+          '0%': { opacity: '0', transform: 'translateY(8px)' },
+          '100%': { opacity: '1', transform: 'translateY(0)' },
+        },
       },
       animation: {
         'bounce-once': 'bounce-once 0.4s ease-out forwards',
         float: 'float 3s ease-in-out infinite',
         shimmer: 'shimmer 3s ease-in-out infinite',
+        'fade-in': 'fade-in 0.25s ease-out forwards',
+        'slide-up': 'slide-up 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards',
       },
     },
   },

@@ -2,16 +2,17 @@
 
 <div align="center">
 
-[![Next.js 14](https://img.shields.io/badge/Next.js-14.2%20App%20Router-black?style=for-the-badge&logo=next.js&logoColor=white)](https://nextjs.org/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.4-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Next.js 16](https://img.shields.io/badge/Next.js-16.5.3%20Turbopack-black?style=for-the-badge&logo=next.js&logoColor=white)](https://nextjs.org/)
+[![React 19](https://img.shields.io/badge/React-19.3.1-61DAFB?style=for-the-badge&logo=react&logoColor=black)](https://react.dev/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Rust Engine](https://img.shields.io/badge/Rust-Native%20Sidecar-CE422B?style=for-the-badge&logo=rust&logoColor=white)](rust/khui-engine/)
 [![TailwindCSS](https://img.shields.io/badge/TailwindCSS-3.4-38B2AC?style=for-the-badge&logo=tailwind-css&logoColor=white)](https://tailwindcss.com/)
-[![Prisma](https://img.shields.io/badge/Prisma-5.12-2D3748?style=for-the-badge&logo=prisma&logoColor=white)](https://www.prisma.io/)
-[![SSE Streaming](https://img.shields.io/badge/SSE-Real--time%20Stream-FF6B6B?style=for-the-badge&logo=fastapi&logoColor=white)](#-real-time-streaming--ai-engine)
-[![i18n](https://img.shields.io/badge/i18n-10%20Languages-4CAF50?style=for-the-badge&logo=google-translate&logoColor=white)](#-internationalization-i18n)
+[![Prisma](https://img.shields.io/badge/Prisma-5.22-2D3748?style=for-the-badge&logo=prisma&logoColor=white)](https://www.prisma.io/)
+[![Security](https://img.shields.io/badge/npm%20audit-0%20Vulnerabilities-brightgreen?style=for-the-badge)](package.json)
 [![Tests](https://img.shields.io/badge/Tests-160%2F160%20Passed-success?style=for-the-badge&logo=jest&logoColor=white)](tests/)
 [![License](https://img.shields.io/badge/License-MIT-blue?style=for-the-badge)](LICENSE)
 
-**Full-stack, real-time AI Character Roleplay & Social Platform engineered with Next.js 14 App Router, Server-Sent Events (SSE), Prisma ORM, and comprehensive game economy mechanics.**
+**Full-stack, real-time AI Character Roleplay & Social Platform engineered with Next.js 16.5 (App Router + Turbopack), React 19.3, Server-Sent Events (SSE), Prisma ORM, and a zero-dependency Native Rust Core Engine.**
 
 [Explore Features](#-key-features) • [System Architecture](#-system-architecture) • [App Screenshots](#-visual-walkthrough--screenshots) • [Getting Started](#-getting-started--quickstart) • [Database & Seeding](#-database-schema--seeding) • [Deployment](#-production-deployment)
 
@@ -31,11 +32,13 @@ Equipped with **1,476+ curated characters**, dynamic relationship progression me
 
 | Metric / Dimension | Production Capability | Technical Implementation |
 | :--- | :--- | :--- |
-| **🤖 Public Characters** | **1,476+ Personas** | Pre-seeded with rich backstories, emotion avatars, and system prompts |
+| **🦀 Rust Core Engine** | **110k–157k ops/s** | Zero-dependency native Rust HTTP sidecar (`127.0.0.1:4001`) for Roleplay AST & Affinity Scoring with automatic TS fallback |
+| **🎨 2027 Design System** | **Warm Obsidian + Ember** | Theme-aware Dark/Light glassmorphic UI, live search (`/`), 7-facet Tag Explorer (`90` tags), Safe Mode (`18+` filter) |
+| **🃏 Dream Collection** | **R / SR / SSR Quests** | Collectible mission cards (`/collections`), blurred locked previews, My Persona switcher & live multi-axis meters |
 | **⚡ Streaming Latency** | **< 350ms TTFT** | Server-Sent Events (SSE) streaming with realistic Thai fallback generator |
 | **🌐 Localization** | **10 Languages** | `/{locale}` subtrees with native dictionary fallback, hreflang & sitemap |
 | **🗃️ Database Tables** | **26 Prisma Models** | SQLite (development) & PostgreSQL / CockroachDB (production) |
-| **🧪 Automated Tests** | **160/160 Passing** | Full E2E Playwright integration + unit suites + economy stress tests |
+| **🧪 Automated Tests** | **160/160 + 9 Rust** | Full E2E Playwright/API integration + unit suites + Rust `cargo test` (`0` npm vulnerabilities) |
 | **💬 Roleplay AST Parser** | **3 Visual States** | Real-time rendering of `*narrations*`, `"dialogues"`, and `[💭 thoughts]` |
 | **📈 Relationship State** | **Dynamic Meters** | Conversation-level Romance and Intimacy meters with tier progression |
 | **🛡️ Trust & Safety** | **15 Categories** | Comprehensive UGC reporting workflow & 18+ adult content gating |
@@ -65,8 +68,14 @@ flowchart TD
         Moderation["Report & Moderation Pipeline\n(15 Taxonomies)"]
     end
 
+    subgraph Rust["Native Rust Sidecar (127.0.0.1:4001)"]
+        RustServer["khui-engine (Zero-Dep Rust)"]
+        RustAffinity["Thai/EN Affinity & Mood Scorer"]
+        RustParser["UTF-8 Roleplay AST Engine"]
+    end
+
     subgraph Data["Persistence & Providers"]
-        PrismaORM["Prisma 5.12 Client ORM"]
+        PrismaORM["Prisma 5.22 Client ORM"]
         Database[("SQLite / PostgreSQL\n(26 Core Models)")]
         AIProvider["OpenAI / OpenRouter / Groq / Ollama\n(Multi-Provider SSE Stream)"]
     end
@@ -80,6 +89,9 @@ flowchart TD
     Service --> RPParser
     Service --> EconomyEngine
     Service --> Moderation
+    Service -.->|"250ms timeout + TS fallback"| RustServer
+    RustServer --> RustAffinity
+    RustServer --> RustParser
 
     ContextManager --> AIProvider
     AIProvider -.->|SSE Delta Chunks| StreamConsumer
@@ -253,16 +265,25 @@ npx prisma migrate deploy
 npm run db:seed
 npm run db:seed:site
 
-# 3. Ingest 1,476 Characters & Universes
+# 3. Ingest Characters, Universes, Creators & 24 Original Thai Expansion Archetypes
 npm run db:seed:characters
 npm run db:seed:universes
 npm run db:seed:creators
+npm run db:seed:expansion
 ```
 
-### 5. Launch Development Server
+### 5. Build & Launch Native Rust Core Engine + Next.js 16
 ```bash
+# Terminal 1: Build, test & run Rust sidecar (127.0.0.1:4001)
+npm run rust:test
+npm run rust:build
+npm run rust:serve
+
+# Terminal 2: Launch Next.js 16 (Turbopack)
 npm run dev
 ```
+
+For multi-developer Git & onboarding workflows, see **[TEAM_PLAYBOOK.md](TEAM_PLAYBOOK.md)**.
 Open **[http://localhost:3000](http://localhost:3000)**.  
 Test Account: `user1@example.com` / Password: `password123`.
 

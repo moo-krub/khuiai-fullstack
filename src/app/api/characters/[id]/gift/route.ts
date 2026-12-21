@@ -6,8 +6,9 @@ import { getAuthUser } from '@/lib/auth';
 const DEFAULT_GIFT_AMOUNT = 10;
 const MAX_GIFT_AMOUNT = 1_000_000;
 
-export async function POST(request: Request, { params }: { params: { id: string } }) {
+export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
+    const { id } = await params;
     const authUser = await getAuthUser(request);
     if (!authUser) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
@@ -27,7 +28,7 @@ export async function POST(request: Request, { params }: { params: { id: string 
     const amount = rawAmount;
 
     const character = await db.character.findUnique({
-      where: { id: params.id },
+      where: { id },
       select: { id: true, name: true, isPublic: true, creatorId: true },
     });
     if (!character) return NextResponse.json({ error: 'Character not found' }, { status: 404 });

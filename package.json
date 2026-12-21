@@ -16,33 +16,38 @@
     "db:seed:universes": "tsx prisma/seed-universes.ts",
     "images:universes": "tsx scripts/download-universe-images.ts",
     "db:seed:creators": "tsx prisma/seed-creators.ts",
-    "images:creators": "tsx scripts/download-creator-avatars.ts"
+    "images:creators": "tsx scripts/download-creator-avatars.ts",
+    "db:seed:expansion": "tsx prisma/seed-expansion.ts",
+    "rust:build": "cargo build --release --manifest-path rust/khui-engine/Cargo.toml",
+    "rust:test": "cargo test --manifest-path rust/khui-engine/Cargo.toml",
+    "rust:bench": "rust/khui-engine/target/release/khui-engine.exe --bench",
+    "rust:serve": "rust/khui-engine/target/release/khui-engine.exe --serve --port 4001"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
   },
   "dependencies": {
     "@prisma/client": "^5.12.0",
-    "bcryptjs": "^2.4.3",
+    "bcryptjs": "^3.0.3",
     "clsx": "^2.1.0",
-    "lucide-react": "^0.368.0",
-    "next": "^14.2.25",
-    "next-themes": "^0.3.0",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
+    "lucide-react": "^1.94.0",
+    "next": "^16.5.3",
+    "next-themes": "^0.4.6",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "tailwind-merge": "^2.2.2"
   },
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",
     "@types/node": "^20.12.7",
-    "@types/react": "^18.2.79",
-    "@types/react-dom": "^18.2.25",
-    "autoprefixer": "^10.4.19",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "autoprefixer": "^10.7.1",
     "playwright": "^1.62.1",
-    "postcss": "^8.4.38",
+    "postcss": "^8.5.35",
     "prisma": "^5.12.0",
     "tailwindcss": "^3.4.3",
-    "tsx": "^4.7.1",
+    "tsx": "^4.23.16",
     "typescript": "^5.4.5"
   },
   "allowScripts": {
