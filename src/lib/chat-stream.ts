@@ -88,6 +88,68 @@ export function modelChain(preferred?: string | null): string[] {
   return chain;
 }
 
+export function hasAiCredentials(): boolean {
+  return Boolean(process.env.GEMINI_API_KEY?.trim() || process.env.OPENAI_API_KEY?.trim());
+}
+
+export function isGeminiNative(model: string, baseUrl: string): boolean {
+  const normalizedBase = baseUrl.toLowerCase();
+  if (normalizedBase.includes('generativelanguage.googleapis.com') && !normalizedBase.includes('/openai')) {
+    return true;
+  }
+  if (process.env.GEMINI_API_KEY?.trim() && /^(gemini|gemma)-/i.test(model)) {
+    return true;
+  }
+  return false;
+}
+
+interface GeminiContent {
+  role: 'user' | 'model';
+  parts: Array<{ text: string }>;
+}
+
+function toGeminiContents(
+  messages: Array<{ role: string; content: string }>,
+  userMessage: string,
+  systemPrefix?: string
+): GeminiContent[] {
+  const raw: Array<{ role: 'user' | 'model'; text: string }> = [
+    ...messages
+      .filter(m => m.content?.trim())
+      .map(m => ({
+        role: (m.role.toLowerCase() === 'user' ? 'user' : 'model') as 'user' | 'model',
+        text: m.content,
+      })),
+    { role: 'user', text: userMessage },
+  ];
+
+  // Gemini requires alternating roles starting with 'user'
+  const merged: GeminiContent[] = [];
+  for (const item of raw) {
+    if (merged.length === 0 && item.role === 'model') {
+      merged.push({ role: 'user', parts: [{ text: '(เริ่มฉากสนทนา)' }] });
+    }
+    const prev = merged[merged.length - 1];
+    if (prev && prev.role === item.role) {
+      prev.parts[0].text += `\n\n${item.text}`;
+    } else {
+      merged.push({ role: item.role, parts: [{ text: item.text }] });
+    }
+  }
+
+  if (systemPrefix && merged.length > 0 && merged[0].role === 'user') {
+    merged[0].parts[0].text = `[คำสั่งบทบาท]\n${systemPrefix}\n\n---\n${merged[0].parts[0].text}`;
+  }
+  return merged;
+}
+
+const GEMINI_SAFETY_SETTINGS = [
+  { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_ONLY_HIGH' },
+  { category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'BLOCK_ONLY_HIGH' },
+  { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'BLOCK_ONLY_HIGH' },
+  { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'BLOCK_ONLY_HIGH' },
+];
+
 /**
  * Start an upstream completion, throwing unless it is a usable stream. Opening is
  * kept separate from reading so a quota rejection — which arrives as JSON before
@@ -100,10 +162,45 @@ export async function openUpstream(
   messages: Array<{ role: string; content: string }>,
   userMessage: string
 ): Promise<Response & { body: ReadableStream<Uint8Array> }> {
-  const apiKey = process.env.OPENAI_API_KEY;
-  const baseUrl = process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1';
+  const baseUrl = (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, '');
   const maxTokens = Number(process.env.AI_MAX_TOKENS) || 800;
 
+  if (isGeminiNative(model, baseUrl)) {
+    const apiKey = process.env.GEMINI_API_KEY?.trim() || process.env.OPENAI_API_KEY?.trim();
+    const isGemma = /^gemma-/i.test(model);
+    const geminiBase = baseUrl.includes('generativelanguage.googleapis.com')
+      ? baseUrl.replace(/\/openai.*$/i, '')
+      : 'https://generativelanguage.googleapis.com/v1beta';
+
+    const payload: Record<string, unknown> = {
+      contents: toGeminiContents(messages, userMessage, isGemma ? systemPrompt : undefined),
+      generationConfig: {
+        maxOutputTokens: isGemma ? Math.max(maxTokens, 1024) : maxTokens,
+        temperature: 0.9,
+      },
+    };
+    if (!isGemma) {
+      payload.systemInstruction = { parts: [{ text: systemPrompt }] };
+      payload.safetySettings = GEMINI_SAFETY_SETTINGS;
+    }
+
+    const response = await fetch(
+      `${geminiBase}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey || '')}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    );
+
+    if (!response.ok || !response.body) {
+      const detail = await response.text().catch(() => '');
+      throw new Error(`Gemini upstream ${response.status} for ${model}: ${detail.slice(0, 200)}`);
+    }
+    return response as Response & { body: ReadableStream<Uint8Array> };
+  }
+
+  const apiKey = process.env.OPENAI_API_KEY;
   const response = await fetch(`${baseUrl}/chat/completions`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
@@ -128,6 +225,96 @@ export async function openUpstream(
     throw new Error(`AI upstream ${response.status} for ${model}: ${detail.slice(0, 200)}`);
   }
   return response as Response & { body: ReadableStream<Uint8Array> };
+}
+
+/**
+ * Non-streaming text completion using the same model fallback chain.
+ * Used by auxiliary features such as contextual roleplay reply suggestions.
+ */
+export async function generateCompletionText(
+  systemPrompt: string,
+  userPrompt: string,
+  preferredModel?: string | null,
+  maxTokens = 450
+): Promise<string> {
+  const baseUrl = (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, '');
+  const chain = modelChain(preferredModel);
+  const failures: string[] = [];
+
+  for (const model of chain) {
+    try {
+      if (isGeminiNative(model, baseUrl)) {
+        const apiKey = process.env.GEMINI_API_KEY?.trim() || process.env.OPENAI_API_KEY?.trim();
+        const isGemma = /^gemma-/i.test(model);
+        const geminiBase = baseUrl.includes('generativelanguage.googleapis.com')
+          ? baseUrl.replace(/\/openai.*$/i, '')
+          : 'https://generativelanguage.googleapis.com/v1beta';
+
+        const payload: Record<string, unknown> = {
+          contents: toGeminiContents([], userPrompt, isGemma ? systemPrompt : undefined),
+          generationConfig: {
+            maxOutputTokens: isGemma ? Math.max(maxTokens, 900) : maxTokens,
+            temperature: 0.9,
+          },
+        };
+        if (!isGemma) {
+          payload.systemInstruction = { parts: [{ text: systemPrompt }] };
+          payload.safetySettings = GEMINI_SAFETY_SETTINGS;
+        }
+
+        const res = await fetch(
+          `${geminiBase}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey || '')}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          }
+        );
+        if (!res.ok) {
+          const detail = await res.text().catch(() => '');
+          throw new Error(`Gemini ${res.status}: ${detail.slice(0, 160)}`);
+        }
+        const json = await res.json();
+        const parts: Array<{ text?: string; thought?: boolean }> =
+          json?.candidates?.[0]?.content?.parts ?? [];
+        const text = parts
+          .filter(p => !p.thought && typeof p.text === 'string')
+          .map(p => p.text)
+          .join('')
+          .trim();
+        if (text) return text;
+        throw new Error('Empty Gemini response');
+      } else {
+        const apiKey = process.env.OPENAI_API_KEY;
+        const res = await fetch(`${baseUrl}/chat/completions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+          body: JSON.stringify({
+            model,
+            stream: false,
+            max_tokens: maxTokens,
+            temperature: 0.9,
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: userPrompt },
+            ],
+          }),
+        });
+        if (!res.ok) {
+          const detail = await res.text().catch(() => '');
+          throw new Error(`OpenAI ${res.status}: ${detail.slice(0, 160)}`);
+        }
+        const json = await res.json();
+        const text = (json?.choices?.[0]?.message?.content || '').trim();
+        if (text) return text;
+        throw new Error('Empty OpenAI response');
+      }
+    } catch (error) {
+      failures.push(`${model}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  throw new Error(`All AI models failed — ${failures.join(' | ')}`);
 }
 
 export interface PlayerPersona {
@@ -272,7 +459,14 @@ export async function streamOpenAIResponse(
         }
         try {
           const parsed = JSON.parse(data);
-          const content = parsed.choices?.[0]?.delta?.content || '';
+          // Support both OpenAI delta format and native Gemini SSE candidate parts
+          let content = parsed.choices?.[0]?.delta?.content || '';
+          if (!content && Array.isArray(parsed.candidates?.[0]?.content?.parts)) {
+            content = parsed.candidates[0].content.parts
+              .filter((p: { text?: string; thought?: boolean }) => !p.thought && typeof p.text === 'string')
+              .map((p: { text: string }) => p.text)
+              .join('');
+          }
           if (content) {
             fullContent += content;
             controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ content })}\n\n`));

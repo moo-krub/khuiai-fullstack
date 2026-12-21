@@ -1,4 +1,6 @@
 mod affinity;
+mod budget;
+mod catalog;
 mod json;
 mod rp_parser;
 mod server;

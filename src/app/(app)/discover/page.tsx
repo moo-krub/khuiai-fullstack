@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -34,23 +34,78 @@ interface ApiCharacter extends CharacterCardData {
   createdAt: string;
 }
 
+const PAGE_SIZE = 36;
+
+interface HeroBanner {
+  id: string;
+  href: string;
+  title: string;
+  description: string;
+  gradientFrom: string;
+  gradientTo: string;
+}
+
+/** Isolated hero carousel so its 5.5s auto-rotation never re-renders the 297-card grid. */
+const HeroCarousel = memo(function HeroCarousel({ items }: { items: HeroBanner[] }) {
+  const [banner, setBanner] = useState(0);
+
+  useEffect(() => {
+    if (items.length < 2) return;
+    const t = setInterval(() => setBanner((b) => (b + 1) % items.length), 5500);
+    return () => clearInterval(t);
+  }, [items.length]);
+
+  const hero = items[banner];
+  if (!hero) return null;
+
+  return (
+    <div className="mb-2 mt-3 px-4 md:px-10">
+      <Link href={hero.href} className="group block">
+        <div
+          className="relative flex aspect-[375/96] w-full flex-col justify-center overflow-hidden rounded-2xl border border-white/10 px-6 shadow-lg shadow-black/10 transition-transform duration-300 group-hover:scale-[1.005] md:aspect-[1000/125] md:px-10"
+          style={{ background: `linear-gradient(225deg, ${hero.gradientFrom} 0%, ${hero.gradientTo} 100%)` }}
+        >
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-tr from-black/25 via-transparent to-white/10" />
+          <p className="relative font-athiti text-sm font-bold text-white drop-shadow md:text-lg">{hero.title}</p>
+          <p className="relative font-athiti text-xs text-white/90 drop-shadow md:text-sm">{hero.description}</p>
+        </div>
+      </Link>
+      <div className="mt-2.5 flex items-center justify-center gap-1.5">
+        {items.map((b, i) => (
+          <button
+            key={b.id}
+            type="button"
+            onClick={() => setBanner(i)}
+            aria-label={`ไปที่แบนเนอร์ ${i + 1}`}
+            className={`h-1.5 rounded-full transition-all duration-300 ${
+              i === banner ? 'w-5 bg-[#F2572B]' : 'w-1.5 bg-muted-foreground/30 hover:bg-muted-foreground/60'
+            }`}
+          />
+        ))}
+      </div>
+    </div>
+  );
+});
+
 export default function DiscoverPage() {
   const router = useRouter();
   const { banners, tags, sections } = useSiteContent();
   const [characters, setCharacters] = useState<ApiCharacter[]>([]);
   const [loading, setLoading] = useState(true);
   const [category, setCategory] = useState('ตัวละคร');
-  const [banner, setBanner] = useState(0);
   const [tab, setTab] = useState<(typeof TABS)[number]['key']>('new');
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearch = useDeferredValue(searchQuery);
   const [exclusiveOnly, setExclusiveOnly] = useState(false);
   const [safeMode, setSafeMode] = useState(false);
   const [tagModalOpen, setTagModalOpen] = useState(false);
   const [surprise, setSurprise] = useState<ApiCharacter | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const loadMoreRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     try {
@@ -67,12 +122,6 @@ export default function DiscoverPage() {
       .catch(() => {})
       .finally(() => setLoading(false));
   }, []);
-
-  useEffect(() => {
-    if (banners.hero.length < 2) return;
-    const t = setInterval(() => setBanner((b) => (b + 1) % banners.hero.length), 5500);
-    return () => clearInterval(t);
-  }, [banners.hero.length]);
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -120,26 +169,34 @@ export default function DiscoverPage() {
   const typeFilters = useMemo(() => tags.filter((t) => t.filterRow === 'type'), [tags]);
   const roleFilters = useMemo(() => tags.filter((t) => t.filterRow === 'role'), [tags]);
 
-  const railItems = (source: string, tagKey: string | null) => {
-    switch (source) {
-      case 'EXCLUSIVE':
-        return safePool.filter((c) => c.isExclusive).sort((a, b) => b.chatCount - a.chatCount).slice(0, 12);
-      case 'POPULAR':
-        return [...safePool].sort((a, b) => b.chatCount - a.chatCount).slice(0, 12);
-      case 'NEWEST':
-        return [...safePool].sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt)).slice(0, 12);
-      case 'TAG':
-        return safePool.filter((c) => (c.tags ?? '').split(',').includes(tagKey ?? '')).slice(0, 12);
-      default:
-        return safePool.slice(0, 12);
-    }
-  };
+  const sectionRails = useMemo(() => {
+    return sections.map((s) => {
+      let items: ApiCharacter[];
+      switch (s.source) {
+        case 'EXCLUSIVE':
+          items = safePool.filter((c) => c.isExclusive).sort((a, b) => b.chatCount - a.chatCount).slice(0, 12);
+          break;
+        case 'POPULAR':
+          items = [...safePool].sort((a, b) => b.chatCount - a.chatCount).slice(0, 12);
+          break;
+        case 'NEWEST':
+          items = [...safePool].sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt)).slice(0, 12);
+          break;
+        case 'TAG':
+          items = safePool.filter((c) => (c.tags ?? '').split(',').includes(s.tagKey ?? '')).slice(0, 12);
+          break;
+        default:
+          items = safePool.slice(0, 12);
+      }
+      return { ...s, items };
+    });
+  }, [sections, safePool]);
 
   const activeFilterCount = selectedTags.length + (exclusiveOnly ? 1 : 0);
-  const isSearching = searchQuery.trim().length > 0 || activeFilterCount > 0;
+  const isSearching = deferredSearch.trim().length > 0 || activeFilterCount > 0;
 
   const grid = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     const list = safePool.filter((c) => {
       if (exclusiveOnly && !c.isExclusive) return false;
       if (selectedTags.length > 0) {
@@ -155,9 +212,30 @@ export default function DiscoverPage() {
     if (tab === 'new') list.sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt));
     else list.sort((a, b) => b.chatCount - a.chatCount);
     return list;
-  }, [safePool, tab, selectedTags, searchQuery, exclusiveOnly]);
+  }, [safePool, tab, selectedTags, deferredSearch, exclusiveOnly]);
 
-  const hero = banners.hero[banner];
+  // Reset visible window when filters or tab change
+  useEffect(() => {
+    setVisibleCount(PAGE_SIZE);
+  }, [tab, selectedTags, deferredSearch, exclusiveOnly, safeMode]);
+
+  // Auto-load next batch smoothly as the user scrolls down
+  useEffect(() => {
+    const el = loadMoreRef.current;
+    if (!el || visibleCount >= grid.length) return;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setVisibleCount((v) => Math.min(grid.length, v + PAGE_SIZE));
+        }
+      },
+      { rootMargin: '600px' },
+    );
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [visibleCount, grid.length]);
+
+  const visibleGrid = useMemo(() => grid.slice(0, visibleCount), [grid, visibleCount]);
 
   function clearAllFilters() {
     setSearchQuery('');
@@ -175,33 +253,7 @@ export default function DiscoverPage() {
   return (
     <div className="min-h-screen bg-background text-foreground pb-12">
       {/* Hero banner carousel */}
-      {hero && (
-        <div className="mb-2 mt-3 px-4 md:px-10">
-          <Link href={hero.href} className="group block">
-            <div
-              className="relative flex aspect-[375/96] w-full flex-col justify-center overflow-hidden rounded-2xl border border-white/10 px-6 shadow-lg shadow-black/10 transition-transform duration-300 group-hover:scale-[1.005] md:aspect-[1000/125] md:px-10"
-              style={{ background: `linear-gradient(225deg, ${hero.gradientFrom} 0%, ${hero.gradientTo} 100%)` }}
-            >
-              <div className="pointer-events-none absolute inset-0 bg-gradient-to-tr from-black/25 via-transparent to-white/10" />
-              <p className="relative font-athiti text-sm font-bold text-white drop-shadow md:text-lg">{hero.title}</p>
-              <p className="relative font-athiti text-xs text-white/90 drop-shadow md:text-sm">{hero.description}</p>
-            </div>
-          </Link>
-          <div className="mt-2.5 flex items-center justify-center gap-1.5">
-            {banners.hero.map((b, i) => (
-              <button
-                key={b.id}
-                type="button"
-                onClick={() => setBanner(i)}
-                aria-label={`ไปที่แบนเนอร์ ${i + 1}`}
-                className={`h-1.5 rounded-full transition-all duration-300 ${
-                  i === banner ? 'w-5 bg-[#F2572B]' : 'w-1.5 bg-muted-foreground/30 hover:bg-muted-foreground/60'
-                }`}
-              />
-            ))}
-          </div>
-        </div>
-      )}
+      <HeroCarousel items={banners.hero} />
 
       {/* Category pills */}
       <div className="flex items-center gap-2.5 overflow-x-auto px-4 pb-1 pt-5 no-scrollbar md:overflow-visible md:px-10">
@@ -395,8 +447,8 @@ export default function DiscoverPage() {
                     characters={missionCharacters}
                   />
                 )}
-                {sections.map((s) => (
-                  <CharacterRail key={s.key} emoji={s.emoji} title={s.title} characters={railItems(s.source, s.tagKey)} />
+                {sectionRails.map((s) => (
+                  <CharacterRail key={s.key} emoji={s.emoji} title={s.title} characters={s.items} />
                 ))}
               </>
             )}
@@ -443,11 +495,24 @@ export default function DiscoverPage() {
                   ))}
                 </div>
               ) : (
-                <div className="grid grid-cols-2 gap-3.5 px-4 pt-1 sm:grid-cols-3 md:grid-cols-4 md:gap-4 md:px-10 xl:grid-cols-5 2xl:grid-cols-6">
-                  {grid.map((c, i) => (
-                    <CharacterCard key={c.id} character={c} index={i} />
-                  ))}
-                </div>
+                <>
+                  <div className="grid grid-cols-2 gap-3.5 px-4 pt-1 sm:grid-cols-3 md:grid-cols-4 md:gap-4 md:px-10 xl:grid-cols-5 2xl:grid-cols-6">
+                    {visibleGrid.map((c, i) => (
+                      <CharacterCard key={c.id} character={c} index={i} />
+                    ))}
+                  </div>
+                  {visibleCount < grid.length && (
+                    <div ref={loadMoreRef} className="flex justify-center pt-6">
+                      <button
+                        type="button"
+                        onClick={() => setVisibleCount((v) => Math.min(grid.length, v + PAGE_SIZE))}
+                        className="rounded-full border border-border/80 bg-card/80 px-6 py-2 font-athiti text-xs font-bold text-foreground transition-colors hover:border-[#F2572B]/50 hover:text-[#F2572B]"
+                      >
+                        โหลดเพิ่ม ({visibleCount}/{grid.length})
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
 
               {!loading && grid.length === 0 && (

@@ -6,8 +6,12 @@ use std::thread;
 use std::time::Instant;
 
 use crate::affinity::analyze_affinity;
+use crate::budget::handle_token_estimate;
+use crate::catalog::CatalogIndex;
 use crate::json::{escape_json_str, extract_string_field, extract_u64_field};
 use crate::rp_parser::{parse_roleplay, plain_text, spoken_text};
+
+pub const ENGINE_VERSION: &str = "0.2.0";
 
 pub const BENCH_SAMPLE: &str =
     "*คิรินถอดเสื้อโค้ทกลิ่นสนคลุมไหล่ให้คุณเบาๆ ก่อนจะยิ้มอย่างอบอุ่น* \"หายใจเข้าลึกๆ นะครับ… ไม่ต้องกลัว ผมอยู่ตรงนี้\" [💭 กลิ่นของเธอทำให้ใจผมเต้นแรงขึ้นทุกที] /grad{คำสัญญาใต้แสงดาว}/";
@@ -15,6 +19,8 @@ pub const BENCH_SAMPLE: &str =
 struct State {
     started: Instant,
     requests: AtomicU64,
+    cache_hits: AtomicU64,
+    catalog: CatalogIndex,
 }
 
 pub fn run_benchmark(iterations: u64) -> String {
@@ -39,8 +45,8 @@ pub fn run_benchmark(iterations: u64) -> String {
     };
 
     format!(
-        r#"{{"iterations":{},"total_us":{},"ops_per_sec":{},"node_count":{},"engine":"khui-engine-rust"}}"#,
-        iters, total_us, ops_per_sec, node_count
+        r#"{{"iterations":{},"total_us":{},"ops_per_sec":{},"node_count":{},"engine":"khui-engine-rust","version":"{}"}}"#,
+        iters, total_us, ops_per_sec, node_count, ENGINE_VERSION
     )
 }
 
@@ -50,11 +56,18 @@ pub fn serve(port: u16) -> std::io::Result<()> {
     let state = Arc::new(State {
         started: Instant::now(),
         requests: AtomicU64::new(0),
+        cache_hits: AtomicU64::new(0),
+        catalog: CatalogIndex::new(),
     });
-    println!("🦀 khui-engine v0.1.0 listening on http://{}", addr);
+    println!(
+        "🦀 khui-engine v{} listening on http://{} (TCP_NODELAY + Catalog Index + RAM Cache)",
+        ENGINE_VERSION, addr
+    );
 
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
+        // Eliminate Nagle's algorithm 40-200ms loopback delay on Windows
+        let _ = stream.set_nodelay(true);
         let st = Arc::clone(&state);
         thread::spawn(move || {
             let _ = handle_client(stream, &st);
@@ -64,8 +77,8 @@ pub fn serve(port: u16) -> std::io::Result<()> {
 }
 
 fn read_http_request(stream: &mut TcpStream) -> std::io::Result<(String, String, String)> {
-    let mut buf = Vec::with_capacity(4096);
-    let mut chunk = [0u8; 4096];
+    let mut buf = Vec::with_capacity(8192);
+    let mut chunk = [0u8; 8192];
     let mut header_end = None;
     let mut content_length = 0usize;
 
@@ -84,7 +97,7 @@ fn read_http_request(stream: &mut TcpStream) -> std::io::Result<(String, String,
                 for line in header_str.lines() {
                     if let Some((k, v)) = line.split_once(':') {
                         if k.trim().eq_ignore_ascii_case("content-length") {
-                            content_length = v.trim().parse::<usize>().unwrap_or(0).min(1_048_576);
+                            content_length = v.trim().parse::<usize>().unwrap_or(0).min(8_388_608);
                         }
                     }
                 }
@@ -131,9 +144,11 @@ fn handle_client(mut stream: TcpStream, state: &State) -> std::io::Result<()> {
     match (method.as_str(), path_clean) {
         ("GET", "/health") => {
             let uptime_ms = state.started.elapsed().as_millis() as u64;
+            let indexed = state.catalog.count();
+            let hits = state.cache_hits.load(Ordering::Relaxed);
             let json = format!(
-                r#"{{"status":"ok","engine":"khui-engine-rust","version":"0.1.0","uptime_ms":{},"requests_served":{}}}"#,
-                uptime_ms, served
+                r#"{{"status":"ok","engine":"khui-engine-rust","version":"{}","uptime_ms":{},"requests_served":{},"indexed_characters":{},"cache_hits":{}}}"#,
+                ENGINE_VERSION, uptime_ms, served, indexed, hits
             );
             send_json(&mut stream, "200 OK", &json)
         }
@@ -175,6 +190,38 @@ fn handle_client(mut stream: TcpStream, state: &State) -> std::io::Result<()> {
                 elapsed_us
             );
             send_json(&mut stream, "200 OK", &json)
+        }
+        ("POST", "/budget-tokens") => {
+            let json = handle_token_estimate(&body);
+            send_json(&mut stream, "200 OK", &json)
+        }
+        ("POST", "/catalog/sync") => {
+            let (count, elapsed_us) = state.catalog.sync_tsv(&body);
+            let json = format!(
+                r#"{{"indexed":{},"elapsed_us":{},"engine":"khui-engine-rust"}}"#,
+                count, elapsed_us
+            );
+            send_json(&mut stream, "200 OK", &json)
+        }
+        ("POST", "/catalog/search") => {
+            let json = state.catalog.search_from_json(&body);
+            send_json(&mut stream, "200 OK", &json)
+        }
+        ("GET", "/catalog/cache") => {
+            if let Some(cached) = state.catalog.get_cached_json(120) {
+                state.cache_hits.fetch_add(1, Ordering::Relaxed);
+                send_json(&mut stream, "200 OK", &cached)
+            } else {
+                send_json(&mut stream, "404 Not Found", r#"{"hit":false}"#)
+            }
+        }
+        ("PUT", "/catalog/cache") => {
+            state.catalog.set_cached_json(body);
+            send_json(&mut stream, "200 OK", r#"{"cached":true}"#)
+        }
+        ("DELETE", "/catalog/cache") => {
+            state.catalog.invalidate_cache();
+            send_json(&mut stream, "200 OK", r#"{"invalidated":true}"#)
         }
         ("POST", "/bench") => {
             let iters = extract_u64_field(&body, "iterations").unwrap_or(10_000);

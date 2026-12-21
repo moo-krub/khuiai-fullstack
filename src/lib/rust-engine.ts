@@ -98,6 +98,64 @@ export async function analyzeAffinityWithRust(text: string): Promise<AffinityRes
   }
 }
 
+export async function getRustCatalogCache(): Promise<string | null> {
+  try {
+    const res = await fetch(`${RUST_ENGINE_URL}/catalog/cache`, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(120),
+    });
+    if (!res.ok) return null;
+    return await res.text();
+  } catch {
+    return null;
+  }
+}
+
+export function primeRustCatalog(
+  jsonPayload: string,
+  rows: Array<{
+    id: string;
+    name: string;
+    tagline?: string | null;
+    tags?: string | null;
+    chatCount: number;
+    questCount: number;
+    createdAt: Date | string;
+    isAdult: boolean;
+    isExclusive: boolean;
+  }>,
+): void {
+  // Fire-and-forget into Rust RAM cache & search index
+  fetch(`${RUST_ENGINE_URL}/catalog/cache`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: jsonPayload,
+    signal: AbortSignal.timeout(500),
+  }).catch(() => {});
+
+  const tsv = rows
+    .map((r) => {
+      const clean = (v?: string | null) => (v ?? '').replace(/[\t\r\n]+/g, ' ');
+      const ts = Math.floor(new Date(r.createdAt).getTime() / 1000) || 0;
+      return `${r.id}\t${clean(r.name)}\t${clean(r.tagline)}\t${clean(r.tags)}\t${r.chatCount}\t${r.questCount}\t${ts}\t${r.isAdult ? 1 : 0}\t${r.isExclusive ? 1 : 0}`;
+    })
+    .join('\n');
+
+  fetch(`${RUST_ENGINE_URL}/catalog/sync`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+    body: tsv,
+    signal: AbortSignal.timeout(500),
+  }).catch(() => {});
+}
+
+export function invalidateRustCatalogCache(): void {
+  fetch(`${RUST_ENGINE_URL}/catalog/cache`, {
+    method: 'DELETE',
+    signal: AbortSignal.timeout(200),
+  }).catch(() => {});
+}
+
 export async function benchmarkRustVsJs(iterations = 10_000): Promise<BenchmarkResult> {
   const iters = Math.min(50_000, Math.max(500, Math.round(iterations)));
 

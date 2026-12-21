@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { parseRoleplay, type Node } from '@/lib/rp-markup';
 
@@ -7,8 +7,8 @@ import { parseRoleplay, type Node } from '@/lib/rp-markup';
  * Renders a message's roleplay markup in theme-aware 2027 editorial typography.
  * Narration, dialogue, and collapsed inner thoughts each have a distinct visual voice.
  */
-export function RoleplayText({ text, streaming = false }: { text: string; streaming?: boolean }) {
-  const nodes = parseRoleplay(text);
+export const RoleplayText = memo(function RoleplayText({ text, streaming = false }: { text: string; streaming?: boolean }) {
+  const nodes = useMemo(() => parseRoleplay(text), [text]);
 
   return (
     <span className="font-athiti text-sm leading-relaxed">
@@ -20,7 +20,7 @@ export function RoleplayText({ text, streaming = false }: { text: string; stream
       )}
     </span>
   );
-}
+});
 
 function Piece({ node }: { node: Node }) {
   switch (node.type) {

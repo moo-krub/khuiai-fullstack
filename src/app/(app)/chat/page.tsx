@@ -11,6 +11,7 @@ import { RelationshipPanel } from '@/components/chat/relationship-panel';
 import { ReportDialog } from '@/components/report-dialog';
 import { RoleplayText } from '@/components/chat/roleplay-text';
 import { MessageActions } from '@/components/chat/message-actions';
+import { ReplySuggestions } from '@/components/chat/reply-suggestions';
 import { PersonaSelector } from '@/components/persona-selector';
 import { spokenText } from '@/lib/rp-markup';
 import { speak, stopSpeaking } from '@/lib/speech';
@@ -107,6 +108,9 @@ function ChatContent() {
   const [activePersona, setActivePersona] = useState<StoredPersona | null>(null);
   const [personaModalOpen, setPersonaModalOpen] = useState(false);
   const [relationToast, setRelationToast] = useState<string | null>(null);
+  const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [suggestionsLoading, setSuggestionsLoading] = useState(false);
+  const [suggestionsCollapsed, setSuggestionsCollapsed] = useState(false);
 
   useEffect(() => {
     const sync = () => setActivePersona(getActivePersona());
@@ -123,6 +127,38 @@ function ChatContent() {
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  const suggestReqRef = useRef(0);
+
+  async function fetchSuggestions(convId: string) {
+    if (!convId || !token) return;
+    const reqId = ++suggestReqRef.current;
+    setSuggestionsLoading(true);
+    try {
+      const res = await fetch(`/api/conversations/${convId}/suggestions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          ...(activePersona ? { persona: { name: activePersona.name } } : {}),
+        }),
+      });
+      if (!res.ok) return;
+      const data = await res.json().catch(() => null);
+      if (reqId === suggestReqRef.current && Array.isArray(data?.suggestions)) {
+        setSuggestions(data.suggestions);
+      }
+    } catch {
+      // keep existing suggestions silently
+    } finally {
+      if (reqId === suggestReqRef.current) setSuggestionsLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!conversationId || loading) return;
+    setSuggestions([]);
+    fetchSuggestions(conversationId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [conversationId, loading]);
 
   const readingMode = readingModeOverride ?? Boolean(user?.readingMode);
   const bannedWords = parseBannedWords(user?.bannedWords);
@@ -134,7 +170,12 @@ function ChatContent() {
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, streamingText]);
+  }, [messages]);
+
+  useEffect(() => {
+    if (!streamingText) return;
+    messagesEndRef.current?.scrollIntoView({ behavior: 'auto' });
+  }, [streamingText]);
 
   // Auto-grow textarea height smoothly
   useEffect(() => {
@@ -308,6 +349,7 @@ function ChatContent() {
         } else {
           setMessages((prev) => [...prev, { id: Date.now().toString(), role: 'ASSISTANT', content: full, createdAt: new Date().toISOString() }]);
         }
+        fetchSuggestions(conversationId);
       }
     } catch (err) {
       console.error(err);
@@ -372,6 +414,14 @@ function ChatContent() {
     let buffer = '';
     let full = '';
     let finished = false;
+    let rafId: number | null = null;
+    const scheduleFlush = () => {
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        setStreamingText(full);
+      });
+    };
     while (!finished) {
       const { done, value } = await reader.read();
       if (done) break;
@@ -382,9 +432,17 @@ function ChatContent() {
         if (!line.startsWith('data: ')) continue;
         const data = line.slice(6).trim();
         if (data === '[DONE]') { finished = true; break; }
-        try { full += JSON.parse(data).content || ''; setStreamingText(full); } catch {}
+        try {
+          const piece = JSON.parse(data).content || '';
+          if (piece) {
+            full += piece;
+            scheduleFlush();
+          }
+        } catch {}
       }
     }
+    if (rafId !== null) cancelAnimationFrame(rafId);
+    setStreamingText(full);
     return full;
   }
 
@@ -413,6 +471,7 @@ function ChatContent() {
       setStreamingText('');
       setBusyId(null);
       await reloadMessages();
+      fetchSuggestions(conversationId);
     }
   }
 
@@ -443,6 +502,7 @@ function ChatContent() {
       setStreaming(false);
       setStreamingText('');
       await reloadMessages();
+      fetchSuggestions(conversationId);
     }
   }
 
@@ -670,7 +730,7 @@ function ChatContent() {
                       className={`rounded-2xl px-4 py-3 shadow-sm ${
                         msg.role === 'USER'
                           ? 'rounded-br-sm khui-gradient text-white shadow-[#F2572B]/15'
-                          : 'rounded-bl-sm border border-border/70 bg-card/90 text-foreground backdrop-blur-md'
+                          : 'rounded-bl-sm border border-border/70 bg-card/95 text-foreground'
                       }`}
                     >
                       {msg.role === 'USER' ? (
@@ -704,7 +764,7 @@ function ChatContent() {
           {streaming && streamingText && (
             <div className="flex justify-start animate-fade-in">
               {character && <CharacterAvatar character={character} size={32} className="mr-2.5 mt-1" />}
-              <div className="max-w-[85%] rounded-2xl rounded-bl-sm border border-border/70 bg-card/90 px-4 py-3 shadow-sm backdrop-blur-md md:max-w-[78%]">
+              <div className="max-w-[85%] rounded-2xl rounded-bl-sm border border-border/70 bg-card/95 px-4 py-3 shadow-sm md:max-w-[78%]">
                 <RoleplayText text={streamingText} streaming />
               </div>
             </div>
@@ -721,6 +781,25 @@ function ChatContent() {
             </div>
           )}
           <div className="mx-auto max-w-3xl">
+            {/* Contextual AI Reply Suggestions */}
+            {conversationId && (
+              <ReplySuggestions
+                suggestions={suggestions}
+                loading={suggestionsLoading}
+                disabled={streaming}
+                collapsed={suggestionsCollapsed}
+                onToggleCollapse={() => setSuggestionsCollapsed((v) => !v)}
+                onRefresh={() => fetchSuggestions(conversationId)}
+                onEdit={(text) => {
+                  setInput(text);
+                  requestAnimationFrame(() => {
+                    composerRef.current?.focus();
+                  });
+                }}
+                onSend={(text) => sendText(text)}
+              />
+            )}
+
             {/* Syntax helpers + active persona + custom shortcuts */}
             <div className="mb-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
               <button

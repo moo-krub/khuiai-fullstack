@@ -5,7 +5,7 @@ import { getAuthUser } from '@/lib/auth';
 import { checkRateLimit } from '@/lib/rate-limit';
 import {
   HISTORY_TURNS, CHAT_LIMIT, CHAT_WINDOW_MS, CHAT_DAILY_LIMIT, DAY_MS,
-  streamMockResponse, streamOpenAIResponse,
+  hasAiCredentials, streamMockResponse, streamOpenAIResponse,
 } from '@/lib/chat-stream';
 
 /**
@@ -100,7 +100,7 @@ export async function POST(
       async start(controller) {
         let assistantContent = '';
         try {
-          if (process.env.OPENAI_API_KEY) {
+          if (hasAiCredentials()) {
             assistantContent = await streamOpenAIResponse(
               controller,
               conversation.character,

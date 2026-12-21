@@ -5,7 +5,7 @@ import { getAuthUser } from '@/lib/auth';
 import { checkRateLimit } from '@/lib/rate-limit';
 import {
   HISTORY_TURNS, CHAT_LIMIT, CHAT_WINDOW_MS, CHAT_DAILY_LIMIT, DAY_MS,
-  streamMockResponse, streamOpenAIResponse, type PlayerPersona,
+  hasAiCredentials, streamMockResponse, streamOpenAIResponse, type PlayerPersona,
 } from '@/lib/chat-stream';
 import { analyzeAffinityWithRust } from '@/lib/rust-engine';
 
@@ -98,7 +98,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       async start(controller) {
         let assistantContent = '';
         try {
-          if (process.env.OPENAI_API_KEY) {
+          if (hasAiCredentials()) {
             assistantContent = await streamOpenAIResponse(
               controller,
               conversation.character,

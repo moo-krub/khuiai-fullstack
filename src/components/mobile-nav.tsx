@@ -15,6 +15,9 @@ const ITEMS = [
 export function MobileNav() {
   const pathname = usePathname();
 
+  // Hide floating dock inside immersive /chat so it never occludes the composer on mobile/tablet
+  if (pathname === '/chat' || pathname.startsWith('/chat/')) return null;
+
   return (
     <nav
       aria-label="เมนูหลัก"

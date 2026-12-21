@@ -2,11 +2,26 @@ import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { logRouteError } from '@/lib/logger';
 import { getAuthUser } from '@/lib/auth';
+import { getRustCatalogCache, invalidateRustCatalogCache, primeRustCatalog } from '@/lib/rust-engine';
 
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
-    const search = searchParams.get('search') || '';
+    const search = (searchParams.get('search') || '').trim();
+
+    if (!search) {
+      const cached = await getRustCatalogCache();
+      if (cached) {
+        return new Response(cached, {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'public, max-age=30, stale-while-revalidate=120',
+            'X-Khui-Engine': 'rust-ram-cache',
+          },
+        });
+      }
+    }
 
     const characters = await db.character.findMany({
       where: {
@@ -20,8 +35,6 @@ export async function GET(request: Request) {
         name: true,
         tagline: true,
         personality: true,
-        background: true,
-        greeting: true,
         avatarUrl: true,
         creatorId: true,
         isPublic: true,
@@ -33,17 +46,31 @@ export async function GET(request: Request) {
         relationshipStatus: true,
         initialRomance: true,
         initialIntimacy: true,
-        roleTemplate: true,
         createdAt: true,
         _count: { select: { quests: true } },
       },
     });
-    return NextResponse.json(
-      characters.map(({ _count, ...rest }) => ({
-        ...rest,
-        questCount: _count.quests,
-      })),
-    );
+
+    const payload = characters.map(({ _count, personality, ...rest }) => ({
+      ...rest,
+      // Keep list payload lean for fast JSON parse & paint (detail dialog fetches full profile)
+      personality: personality.length > 140 ? `${personality.slice(0, 140)}…` : personality,
+      questCount: _count.quests,
+    }));
+
+    const json = JSON.stringify(payload);
+    if (!search) {
+      primeRustCatalog(json, payload);
+    }
+
+    return new Response(json, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'public, max-age=30, stale-while-revalidate=120',
+        'X-Khui-Engine': 'sqlite-primed-rust',
+      },
+    });
   } catch (error) {
     logRouteError('GET /api/characters', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
@@ -105,6 +132,7 @@ export async function POST(request: Request) {
         initialIntimacy,
       },
     });
+    invalidateRustCatalogCache();
     return NextResponse.json({ character }, { status: 201 });
   } catch (error) {
     logRouteError('POST /api/characters', error);
