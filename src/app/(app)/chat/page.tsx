@@ -4,7 +4,7 @@ import { useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
   Send, Loader2, ArrowLeft, Flag, BookOpen, PanelRight, Sparkles, MessageSquare, UserRound,
-  SlidersHorizontal, RotateCcw, AlertCircle, X,
+  SlidersHorizontal, RotateCcw, AlertCircle, X, ImagePlus,
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
 import { loginWithNext } from '@/lib/next-path';
@@ -27,7 +27,7 @@ import {
 } from '@/lib/chat-events';
 import { getActivePersona, type StoredPersona } from '@/lib/persona';
 
-interface Message { id: string; role: string; content: string; createdAt: string; }
+interface Message { id: string; role: string; content: string; imageUrl?: string | null; createdAt: string; }
 interface Character {
   id: string;
   name: string;
@@ -119,6 +119,12 @@ function ChatContent() {
   const [bgSoftBlur, setBgSoftBlur] = useState(false);
   const [atmosphereOpen, setAtmosphereOpen] = useState(false);
   const [fallbackNotice, setFallbackNotice] = useState(false);
+  const [attachedImage, setAttachedImage] = useState<string | null>(null);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const isGlass = chatMode === 'glass' || chatMode === 'zen';
 
   // Hydrate atmosphere & declutter preferences safely on client
@@ -270,6 +276,9 @@ function ChatContent() {
     setEditDraft('');
     setFallbackNotice(false);
     setAtmosphereOpen(false);
+    setAttachedImage(null);
+    setUploadError(null);
+    setLightboxUrl(null);
     setInput('');
     setSuggestions([]);
     setLoading(true);
@@ -403,11 +412,89 @@ function ChatContent() {
     });
   }
 
-  async function sendText(text: string) {
+  useEffect(() => {
+    if (!lightboxUrl) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLightboxUrl(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [lightboxUrl]);
+
+  async function uploadImageFile(file: File) {
+    if (!token || uploadingImage) return;
+    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
+    if (!allowedTypes.includes(file.type)) {
+      setUploadError('รองรับเฉพาะไฟล์รูป JPG, PNG และ WebP เท่านั้น');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setUploadError('ไฟล์รูปภาพต้องมีขนาดไม่เกิน 5 MB');
+      return;
+    }
+    setUploadError(null);
+    setUploadingImage(true);
+    try {
+      const form = new FormData();
+      form.append('file', file);
+      const res = await fetch('/api/upload', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: form,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.url) {
+        setUploadError(data.error || 'อัปโหลดรูปภาพไม่สำเร็จ');
+        return;
+      }
+      setAttachedImage(data.url as string);
+    } catch {
+      setUploadError('เชื่อมต่อเซิร์ฟเวอร์อัปโหลดไม่สำเร็จ');
+    } finally {
+      setUploadingImage(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  }
+
+  function handlePaste(e: React.ClipboardEvent<HTMLTextAreaElement>) {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (const item of Array.from(items)) {
+      if (item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) {
+          e.preventDefault();
+          uploadImageFile(file);
+          return;
+        }
+      }
+    }
+  }
+
+  function handleDrop(e: React.DragEvent<HTMLDivElement>) {
+    e.preventDefault();
+    setIsDraggingFile(false);
+    const file = e.dataTransfer?.files?.[0];
+    if (file && file.type.startsWith('image/')) {
+      uploadImageFile(file);
+    }
+  }
+
+  async function sendText(text: string, explicitImageUrl?: string | null) {
     const content = text.trim();
-    if (!content || (!conversationId && !character) || streaming) return;
+    const imageToSend = explicitImageUrl !== undefined ? explicitImageUrl : attachedImage;
+    if ((!content && !imageToSend) || (!conversationId && !character) || streaming || uploadingImage) return;
     setInput('');
-    const userMsg: Message = { id: Date.now().toString(), role: 'USER', content, createdAt: new Date().toISOString() };
+    setAttachedImage(null);
+    setUploadError(null);
+    const storedText = content || '(ส่งรูปภาพ)';
+    const userMsg: Message = {
+      id: Date.now().toString(),
+      role: 'USER',
+      content: storedText,
+      imageUrl: imageToSend || null,
+      createdAt: new Date().toISOString(),
+    };
     setMessages((prev) => [...prev, userMsg]);
     setStreaming(true);
     setStreamingText('');
@@ -443,6 +530,7 @@ function ChatContent() {
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({
           content,
+          ...(imageToSend ? { imageUrl: imageToSend } : {}),
           ...(activePersona
             ? {
                 persona: {
@@ -975,7 +1063,25 @@ function ChatContent() {
                       }`}
                     >
                       {msg.role === 'USER' ? (
-                        <p className="whitespace-pre-wrap font-athiti text-sm leading-relaxed">{msg.content}</p>
+                        <div className="space-y-2">
+                          {msg.imageUrl && (
+                            <button
+                              type="button"
+                              onClick={() => setLightboxUrl(msg.imageUrl!)}
+                              className="block overflow-hidden rounded-xl ring-1 ring-white/25 transition-transform hover:scale-[1.01]"
+                              title="คลิกเพื่อดูรูปขนาดเต็ม"
+                            >
+                              <img
+                                src={msg.imageUrl}
+                                alt="รูปภาพที่ส่ง"
+                                className="max-h-64 max-w-full cursor-zoom-in rounded-xl object-cover"
+                              />
+                            </button>
+                          )}
+                          {!(msg.imageUrl && msg.content === '(ส่งรูปภาพ)') && (
+                            <p className="whitespace-pre-wrap font-athiti text-sm leading-relaxed">{msg.content}</p>
+                          )}
+                        </div>
                       ) : containsBannedWord(msg.content, bannedWords) ? (
                         <HiddenReply>
                           <RoleplayText text={msg.content} />
@@ -1171,33 +1277,119 @@ function ChatContent() {
               ))}
             </div>
 
-            <form
-              onSubmit={sendMessage}
-              className={`flex items-end gap-2 rounded-2xl border p-1.5 shadow-sm transition-all focus-within:border-[#F2572B]/60 focus-within:ring-2 focus-within:ring-[#F2572B]/20 ${
-                isGlass
-                  ? 'border-white/15 bg-background/55 backdrop-blur-md dark:bg-black/48'
-                  : 'border-border/80 bg-background/85'
-              }`}
+            {/* Attached Image Preview / Upload Error */}
+            {uploadError && (
+              <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-destructive/40 bg-destructive/15 px-3 py-1.5 font-athiti text-xs text-destructive animate-fade-in">
+                <span>{uploadError}</span>
+                <button
+                  type="button"
+                  onClick={() => setUploadError(null)}
+                  aria-label="ปิดข้อผิดพลาด"
+                  className="rounded-full p-0.5 hover:bg-destructive/20"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+
+            {(attachedImage || uploadingImage) && (
+              <div className="mb-2 flex items-center gap-3 rounded-xl border border-white/15 bg-black/35 p-2 backdrop-blur-md animate-fade-in">
+                {uploadingImage ? (
+                  <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-white/5">
+                    <Loader2 className="h-5 w-5 animate-spin text-[#FAAF40]" />
+                  </div>
+                ) : attachedImage ? (
+                  <div className="relative shrink-0">
+                    <img
+                      src={attachedImage}
+                      alt="พรีวิวรูปที่แนบ"
+                      className="h-14 w-14 rounded-lg object-cover ring-1 ring-white/25"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setAttachedImage(null)}
+                      aria-label="ลบรูปที่แนบ"
+                      title="ลบรูปภาพ"
+                      className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-black/80 text-white ring-1 ring-white/30 hover:bg-destructive"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                ) : null}
+                <div className="min-w-0">
+                  <p className="font-athiti text-xs font-bold text-foreground dark:text-white">
+                    {uploadingImage ? 'กำลังอัปโหลดรูปภาพ...' : 'แนบรูปภาพเรียบร้อยแล้ว'}
+                  </p>
+                  <p className="font-athiti text-[11px] text-muted-foreground dark:text-white/70">
+                    AI จะมองเห็นรายละเอียดในรูปนี้เมื่อคุณกดส่ง (วางรูปด้วย Ctrl+V ได้เลย)
+                  </p>
+                </div>
+              </div>
+            )}
+
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                if (!isDraggingFile) setIsDraggingFile(true);
+              }}
+              onDragLeave={() => setIsDraggingFile(false)}
+              onDrop={handleDrop}
             >
-              <textarea
-                ref={composerRef}
-                rows={1}
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                onKeyDown={handleKeyDown}
-                disabled={streaming}
-                placeholder={`พิมพ์ข้อความถึง ${character?.name || 'ตัวละคร'}... (Enter ส่ง • Shift+Enter ขึ้นบรรทัด)`}
-                className="max-h-36 min-h-[38px] flex-1 resize-none bg-transparent px-3 py-2 font-athiti text-sm text-foreground placeholder:text-muted-foreground focus:outline-none disabled:opacity-50"
-              />
-              <button
-                type="submit"
-                disabled={streaming || !input.trim()}
-                aria-label="ส่งข้อความ"
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl khui-gradient text-white shadow-md shadow-[#F2572B]/25 transition-all hover:opacity-95 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
+              <form
+                onSubmit={sendMessage}
+                className={`flex items-end gap-2 rounded-2xl border p-1.5 shadow-sm transition-all focus-within:border-[#F2572B]/60 focus-within:ring-2 focus-within:ring-[#F2572B]/20 ${
+                  isDraggingFile
+                    ? 'border-[#FAAF40] ring-2 ring-[#FAAF40]/40'
+                    : isGlass
+                      ? 'border-white/15 bg-background/55 backdrop-blur-md dark:bg-black/48'
+                      : 'border-border/80 bg-background/85'
+                }`}
               >
-                {streaming ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-              </button>
-            </form>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) uploadImageFile(file);
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={streaming || uploadingImage}
+                  aria-label="แนบรูปภาพ"
+                  title="อัปโหลดรูปภาพให้ AI ดู (หรือกด Ctrl+V วางรูปที่คัดลอกได้เลย)"
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-colors disabled:opacity-40 ${
+                    attachedImage
+                      ? 'bg-[#F2572B]/20 text-[#FAAF40]'
+                      : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground dark:text-white/75 dark:hover:bg-white/10 dark:hover:text-white'
+                  }`}
+                >
+                  {uploadingImage ? <Loader2 className="h-4 w-4 animate-spin" /> : <ImagePlus className="h-4 w-4" />}
+                </button>
+                <textarea
+                  ref={composerRef}
+                  rows={1}
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  onKeyDown={handleKeyDown}
+                  onPaste={handlePaste}
+                  disabled={streaming}
+                  placeholder={`พิมพ์ข้อความหรือวางรูป (Ctrl+V) ถึง ${character?.name || 'ตัวละคร'}...`}
+                  className="max-h-36 min-h-[38px] flex-1 resize-none bg-transparent px-2 py-2 font-athiti text-sm text-foreground placeholder:text-muted-foreground focus:outline-none disabled:opacity-50"
+                />
+                <button
+                  type="submit"
+                  disabled={streaming || uploadingImage || (!input.trim() && !attachedImage)}
+                  aria-label="ส่งข้อความ"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl khui-gradient text-white shadow-md shadow-[#F2572B]/25 transition-all hover:opacity-95 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {streaming ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                </button>
+              </form>
+            </div>
           </div>
         </div>
       </div>
@@ -1231,6 +1423,32 @@ function ChatContent() {
 
       {personaModalOpen && (
         <PersonaSelector mode="modal" onClose={() => setPersonaModalOpen(false)} />
+      )}
+
+      {/* Fullscreen Image Lightbox */}
+      {lightboxUrl && (
+        <div
+          className="fixed inset-0 z-[120] flex items-center justify-center bg-black/85 p-4 backdrop-blur-md animate-fade-in"
+          onClick={() => setLightboxUrl(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="ดูรูปภาพขนาดเต็ม"
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxUrl(null)}
+            aria-label="ปิดรูปภาพ"
+            className="absolute right-4 top-4 flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white backdrop-blur-md hover:bg-white/25"
+          >
+            <X className="h-5 w-5" />
+          </button>
+          <img
+            src={lightboxUrl}
+            alt="รูปภาพขนาดเต็ม"
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[90vh] max-w-[92vw] rounded-2xl object-contain shadow-2xl"
+          />
+        </div>
       )}
     </div>
   );

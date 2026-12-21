@@ -8,6 +8,7 @@ import {
   hasAiCredentials, streamMockResponse, streamOpenAIResponse,
 } from '@/lib/chat-stream';
 import { budgetHistoryWithRust, sanitizeThaiTextWithRust } from '@/lib/rust-engine';
+import { loadUploadedImage } from '@/lib/upload-image';
 
 /**
  * Ask for a different reply.
@@ -56,12 +57,12 @@ export async function POST(
       target.role === 'USER'
         ? await db.message.findUnique({
             where: { id: target.id },
-            select: { id: true, content: true, createdAt: true },
+            select: { id: true, content: true, imageUrl: true, createdAt: true },
           })
         : await db.message.findFirst({
             where: { conversationId: id, role: 'USER', createdAt: { lt: target.createdAt } },
             orderBy: { createdAt: 'desc' },
-            select: { id: true, content: true, createdAt: true },
+            select: { id: true, content: true, imageUrl: true, createdAt: true },
           });
     if (!prompt) {
       return NextResponse.json({ error: 'Nothing to reply to' }, { status: 400 });
@@ -100,6 +101,11 @@ export async function POST(
       Number(process.env.AI_HISTORY_TOKEN_BUDGET) || 2500
     );
     const history = budgeted.messages;
+    const userImage = await loadUploadedImage(prompt.imageUrl);
+    const modelPromptText =
+      prompt.imageUrl && prompt.content === '(ส่งรูปภาพ)'
+        ? 'ผู้เล่นส่งรูปภาพนี้ให้คุณดู ช่วยมองรายละเอียดในรูปแล้วตอบกลับในบทบาทของตัวละครอย่างเป็นธรรมชาติ'
+        : prompt.content;
 
     const stream = new ReadableStream({
       async start(controller) {
@@ -110,7 +116,7 @@ export async function POST(
               controller,
               conversation.character,
               history,
-              prompt.content,
+              modelPromptText,
               conversation.aiModel,
               null,
               {
@@ -119,7 +125,8 @@ export async function POST(
                 intimacy: conversation.intimacy,
                 relationshipMode: conversation.relationshipMode,
                 notes: conversation.notes,
-              }
+              },
+              userImage
             );
           } else {
             assistantContent = await streamMockResponse(controller, conversation.character, prompt.content);

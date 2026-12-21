@@ -8,6 +8,7 @@ import {
   hasAiCredentials, streamMockResponse, streamOpenAIResponse, type PlayerPersona,
 } from '@/lib/chat-stream';
 import { analyzeAffinityWithRust, budgetHistoryWithRust, sanitizeThaiTextWithRust } from '@/lib/rust-engine';
+import { isValidUploadedImageUrl, loadUploadedImage } from '@/lib/upload-image';
 
 function sanitizePersona(raw: unknown): PlayerPersona | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -57,8 +58,27 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     if (!conversation) return NextResponse.json({ error: 'Not found' }, { status: 404 });
     if (conversation.userId !== authUser.userId) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
 
-    const { content, persona: rawPersona } = await request.json();
-    if (!content?.trim()) return NextResponse.json({ error: 'Message content is required' }, { status: 400 });
+    const { content: rawContent, imageUrl: rawImageUrl, persona: rawPersona } = await request.json();
+    const textContent = typeof rawContent === 'string' ? rawContent.trim() : '';
+    const imageUrl =
+      rawImageUrl === undefined || rawImageUrl === null || rawImageUrl === ''
+        ? null
+        : isValidUploadedImageUrl(rawImageUrl)
+          ? rawImageUrl.trim()
+          : undefined;
+    if (imageUrl === undefined) {
+      return NextResponse.json({ error: 'Invalid image URL' }, { status: 400 });
+    }
+    if (!textContent && !imageUrl) {
+      return NextResponse.json({ error: 'Message content or image is required' }, { status: 400 });
+    }
+    const storedContent = textContent || '(ส่งรูปภาพ)';
+    const modelPromptText = textContent
+      ? imageUrl
+        ? `${textContent}\n(แนบรูปภาพมาให้คุณดูด้วย ช่วยสังเกตรายละเอียดในรูปแล้วตอบกลับในบทบาท)`
+        : textContent
+      : 'ผู้เล่นส่งรูปภาพนี้ให้คุณดู ช่วยมองรายละเอียดในรูปแล้วตอบกลับในบทบาทของตัวละครอย่างเป็นธรรมชาติ';
+    const userImage = await loadUploadedImage(imageUrl);
     const persona = sanitizePersona(rawPersona);
 
     // Checked after validation so a malformed request does not consume quota.
@@ -78,7 +98,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     }
 
     const userMessage = await db.message.create({
-      data: { conversationId: id, role: 'USER', content: content.trim() },
+      data: { conversationId: id, role: 'USER', content: storedContent, imageUrl },
     });
 
     // Take the most RECENT turns: ordering ascending with `take` returned the
@@ -107,7 +127,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
               controller,
               conversation.character,
               history,
-              content.trim(),
+              modelPromptText,
               conversation.aiModel,
               persona,
               {
@@ -116,21 +136,22 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
                 intimacy: conversation.intimacy,
                 relationshipMode: conversation.relationshipMode,
                 notes: conversation.notes,
-              }
+              },
+              userImage
             );
           } else {
-            assistantContent = await streamMockResponse(controller, conversation.character, content.trim());
+            assistantContent = await streamMockResponse(controller, conversation.character, storedContent);
           }
         } catch (error) {
           // Every model in the chain refused before sending a token, so keep the
           // conversation alive with the scripted Thai reply.
           logRouteError('POST /api/conversations/[id]/messages', error);
-          assistantContent = await streamMockResponse(controller, conversation.character, content.trim());
+          assistantContent = await streamMockResponse(controller, conversation.character, storedContent);
         } finally {
           // Sanitize via Rust Engine v0.3.0 before persisting to SQLite
           const sanitized = await sanitizeThaiTextWithRust(assistantContent);
           await db.message.create({ data: { conversationId: id, role: 'ASSISTANT', content: sanitized.text } });
-          const clean = content.trim();
+          const clean = storedContent;
           const affinity = conversation.relationshipMode ? await analyzeAffinityWithRust(clean) : null;
           await db.conversation.update({
             where: { id },

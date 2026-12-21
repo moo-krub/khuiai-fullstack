@@ -76,13 +76,25 @@ export async function streamMockResponse(controller: ReadableStreamDefaultContro
  * provider — keeps real AI replies flowing instead of dropping every user to the
  * mock streamer. See CLAUDE.md for the measured latency/quota trade-offs.
  */
-export function modelChain(preferred?: string | null, preferDramatic = false): string[] {
+export function modelChain(preferred?: string | null, preferDramatic = false, hasImage = false): string[] {
   const primary = process.env.AI_MODEL || 'gpt-4o-mini';
   const fallbacks = (process.env.AI_FALLBACK_MODELS || '')
     .split(',')
     .map(m => m.trim())
     .filter(Boolean);
   const chain = [...new Set([primary, ...fallbacks])];
+  // When an image is attached, prioritize Gemini vision-capable models because
+  // Deploy text-only models (DeepSeek/GLM) cannot inspect inline image pixels.
+  if (hasImage) {
+    const visionModels = chain.filter(m => /^(gemini|gemma)-/i.test(m));
+    const others = chain.filter(m => !/^(gemini|gemma)-/i.test(m));
+    if (preferred && visionModels.includes(preferred)) {
+      return [preferred, ...visionModels.filter(m => m !== preferred), ...others];
+    }
+    if (visionModels.length > 0) {
+      return [...visionModels, ...others];
+    }
+  }
   // A chat's chosen model goes first but keeps the rest of the chain behind it, so
   // picking a model never means losing the fallbacks when its quota runs out. The
   // value was validated against the same list when it was set.
@@ -129,15 +141,25 @@ export function isGeminiNative(model: string, baseUrl: string): boolean {
   return false;
 }
 
+export interface InlineImage {
+  mimeType: string;
+  base64: string;
+}
+
+type GeminiPart =
+  | { text: string }
+  | { inlineData: { mimeType: string; data: string } };
+
 interface GeminiContent {
   role: 'user' | 'model';
-  parts: Array<{ text: string }>;
+  parts: GeminiPart[];
 }
 
 function toGeminiContents(
   messages: Array<{ role: string; content: string }>,
   userMessage: string,
-  systemPrefix?: string
+  systemPrefix?: string,
+  userImage?: InlineImage | null
 ): GeminiContent[] {
   const raw: Array<{ role: 'user' | 'model'; text: string }> = [
     ...messages
@@ -157,14 +179,32 @@ function toGeminiContents(
     }
     const prev = merged[merged.length - 1];
     if (prev && prev.role === item.role) {
-      prev.parts[0].text += `\n\n${item.text}`;
+      const firstText = prev.parts.find((p): p is { text: string } => 'text' in p);
+      if (firstText) firstText.text += `\n\n${item.text}`;
+      else prev.parts.push({ text: item.text });
     } else {
       merged.push({ role: item.role, parts: [{ text: item.text }] });
     }
   }
 
   if (systemPrefix && merged.length > 0 && merged[0].role === 'user') {
-    merged[0].parts[0].text = `[คำสั่งบทบาท]\n${systemPrefix}\n\n---\n${merged[0].parts[0].text}`;
+    const firstText = merged[0].parts.find((p): p is { text: string } => 'text' in p);
+    if (firstText) {
+      firstText.text = `[คำสั่งบทบาท]\n${systemPrefix}\n\n---\n${firstText.text}`;
+    }
+  }
+
+  // Attach user's uploaded/pasted image directly to the final user turn for multimodal vision.
+  if (userImage && merged.length > 0) {
+    const last = merged[merged.length - 1];
+    if (last.role === 'user') {
+      last.parts.unshift({
+        inlineData: {
+          mimeType: userImage.mimeType,
+          data: userImage.base64,
+        },
+      });
+    }
   }
   return merged;
 }
@@ -186,7 +226,8 @@ export async function openUpstream(
   model: string,
   systemPrompt: string,
   messages: Array<{ role: string; content: string }>,
-  userMessage: string
+  userMessage: string,
+  userImage?: InlineImage | null
 ): Promise<Response & { body: ReadableStream<Uint8Array> }> {
   const baseUrl = (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, '');
   const maxTokens = Number(process.env.AI_MAX_TOKENS) || 800;
@@ -206,7 +247,15 @@ export async function openUpstream(
         messages: [
           { role: 'system', content: systemPrompt },
           ...messages.map(m => ({ role: m.role.toLowerCase() === 'user' ? 'user' : 'assistant', content: m.content })),
-          { role: 'user', content: userMessage },
+          {
+          role: 'user',
+          content: userImage
+            ? [
+                { type: 'text', text: userMessage },
+                { type: 'image_url', image_url: { url: `data:${userImage.mimeType};base64,${userImage.base64}` } },
+              ]
+            : userMessage,
+        },
         ],
       }),
     });
@@ -258,7 +307,7 @@ export async function openUpstream(
       : 'https://generativelanguage.googleapis.com/v1beta';
 
     const payload: Record<string, unknown> = {
-      contents: toGeminiContents(messages, userMessage, isGemma ? systemPrompt : undefined),
+      contents: toGeminiContents(messages, userMessage, isGemma ? systemPrompt : undefined, userImage),
       generationConfig: {
         maxOutputTokens: isGemma ? Math.max(maxTokens, 1024) : maxTokens,
         temperature: 0.8,
@@ -298,7 +347,15 @@ export async function openUpstream(
         // Already limited to the most recent HISTORY_TURNS by the caller; slicing
         // again here used to throw away half of the context that was fetched.
         ...messages.map(m => ({ role: m.role.toLowerCase() === 'user' ? 'user' : 'assistant', content: m.content })),
-        { role: 'user', content: userMessage },
+        {
+          role: 'user',
+          content: userImage
+            ? [
+                { type: 'text', text: userMessage },
+                { type: 'image_url', image_url: { url: `data:${userImage.mimeType};base64,${userImage.base64}` } },
+              ]
+            : userMessage,
+        },
       ],
     }),
   });
@@ -618,17 +675,18 @@ export async function streamOpenAIResponse(
   userMessage: string,
   preferredModel?: string | null,
   persona?: PlayerPersona | null,
-  memory?: ConversationMemoryContext | null
+  memory?: ConversationMemoryContext | null,
+  userImage?: InlineImage | null
 ): Promise<string> {
   const systemPrompt = buildSystemPrompt(character, persona, memory);
 
-  const chain = modelChain(preferredModel, Boolean(character.isAdult));
+  const chain = modelChain(preferredModel, Boolean(character.isAdult), Boolean(userImage));
   let response: (Response & { body: ReadableStream<Uint8Array> }) | undefined;
   const failures: string[] = [];
 
   for (const model of chain) {
     try {
-      response = await openUpstream(model, systemPrompt, messages, userMessage);
+      response = await openUpstream(model, systemPrompt, messages, userMessage, userImage);
       if (failures.length) {
         logWarning('ai_fallback_used', { servedBy: model, failures });
       }
