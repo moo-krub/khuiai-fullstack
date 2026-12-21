@@ -8,6 +8,7 @@
  */
 import { db } from '@/lib/db';
 import { logRouteError, logWarning } from '@/lib/logger';
+import { sanitizeThaiTextLocal } from '@/lib/rust-engine';
 
 /**
  * What a character says when every model in the chain has failed.
@@ -54,6 +55,9 @@ export function mockBeat(name: string): string {
 
 export async function streamMockResponse(controller: ReadableStreamDefaultController, character: { name: string; personality: string }, userMessage: string): Promise<string> {
   const fullResponse = mockBeat(character.name);
+
+  // Signal the UI that this reply came from the in-character fallback so it can offer a 1-click AI retry.
+  controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ fallback: true })}\n\n`));
 
   // Stream word by word
   const words = fullResponse.split(' ');
@@ -176,7 +180,7 @@ export async function openUpstream(
       contents: toGeminiContents(messages, userMessage, isGemma ? systemPrompt : undefined),
       generationConfig: {
         maxOutputTokens: isGemma ? Math.max(maxTokens, 1024) : maxTokens,
-        temperature: 0.9,
+        temperature: 0.8,
       },
     };
     if (!isGemma) {
@@ -254,7 +258,7 @@ export async function generateCompletionText(
           contents: toGeminiContents([], userPrompt, isGemma ? systemPrompt : undefined),
           generationConfig: {
             maxOutputTokens: isGemma ? Math.max(maxTokens, 900) : maxTokens,
-            temperature: 0.9,
+            temperature: 0.82,
           },
         };
         if (!isGemma) {
@@ -268,6 +272,7 @@ export async function generateCompletionText(
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
+            signal: AbortSignal.timeout(12_000),
           }
         );
         if (!res.ok) {
@@ -282,7 +287,7 @@ export async function generateCompletionText(
           .map(p => p.text)
           .join('')
           .trim();
-        if (text) return text;
+        if (text) return sanitizeThaiTextLocal(text);
         throw new Error('Empty Gemini response');
       } else {
         const apiKey = process.env.OPENAI_API_KEY;
@@ -299,6 +304,7 @@ export async function generateCompletionText(
               { role: 'user', content: userPrompt },
             ],
           }),
+          signal: AbortSignal.timeout(12_000),
         });
         if (!res.ok) {
           const detail = await res.text().catch(() => '');
@@ -306,7 +312,7 @@ export async function generateCompletionText(
         }
         const json = await res.json();
         const text = (json?.choices?.[0]?.message?.content || '').trim();
-        if (text) return text;
+        if (text) return sanitizeThaiTextLocal(text);
         throw new Error('Empty OpenAI response');
       }
     } catch (error) {
@@ -322,6 +328,31 @@ export interface PlayerPersona {
   pronouns?: string | null;
   traits?: string | null;
   bio?: string | null;
+}
+
+export interface ConversationMemoryContext {
+  relationshipStatus?: string | null;
+  romance?: number;
+  intimacy?: number;
+  relationshipMode?: boolean;
+  notes?: string | null;
+}
+
+const RELATIONSHIP_TIERS = [
+  { name: 'คนไม่รู้จัก', from: 0 },
+  { name: 'คนรู้จัก', from: 500 },
+  { name: 'เพื่อน', from: 1500 },
+  { name: 'คนสนิท', from: 3000 },
+  { name: 'แฟน', from: 6000 },
+  { name: 'คนรัก', from: 12000 },
+];
+
+export function relationshipTierLabel(score: number): string {
+  let name = RELATIONSHIP_TIERS[0].name;
+  for (const tier of RELATIONSHIP_TIERS) {
+    if (score >= tier.from) name = tier.name;
+  }
+  return name;
 }
 
 export interface PromptCharacter {
@@ -353,6 +384,7 @@ const ROLEPLAY_DIRECTION = [
   'ตอบสั้นกระชับเหมือนคนคุยกันจริง ปกติ 2-5 ประโยค ไม่ต้องยาวเป็นเรียงความ',
   'ให้ตัวละครมีอารมณ์และความต้องการของตัวเอง ขัดใจหรือไม่เห็นด้วยกับผู้ใช้ได้ ไม่ต้องเอาใจทุกอย่าง',
   'พูดภาษาไทยเป็นธรรมชาติ ใช้สรรพนามและระดับภาษาให้ตรงกับบุคลิกของตัวละคร',
+  'ใช้ภาษาไทยที่เป็นธรรมชาติและคำทับศัพท์ภาษาอังกฤษเท่าที่จำเป็น ห้ามหลุดตัวอักษรภาษาอื่นปนในคำภาษาไทย',
 ].join('\n');
 
 /**
@@ -378,7 +410,11 @@ const ADULT_DIRECTION = [
  * Empty parts are dropped rather than interpolated, because a null background used to put
  * the literal text "null" into the prompt.
  */
-export function buildSystemPrompt(character: PromptCharacter, persona?: PlayerPersona | null): string {
+export function buildSystemPrompt(
+  character: PromptCharacter,
+  persona?: PlayerPersona | null,
+  memory?: ConversationMemoryContext | null
+): string {
   const identity = [
     `คุณคือ ${character.name}`.trim(),
     character.personality?.trim() ? `บุคลิก: ${character.personality.trim()}` : null,
@@ -398,6 +434,23 @@ export function buildSystemPrompt(character: PromptCharacter, persona?: PlayerPe
     ].filter((part): part is string => Boolean(part));
     sections.push(personaLines.join('\n'));
   }
+  if (memory && (memory.relationshipMode || typeof memory.romance === 'number' || typeof memory.intimacy === 'number')) {
+    const romance = memory.romance ?? 0;
+    const intimacy = memory.intimacy ?? 0;
+    const romanceTier = relationshipTierLabel(romance);
+    const intimacyTier = relationshipTierLabel(intimacy);
+    const relLines = [
+      'สถานะความสัมพันธ์ปัจจุบัน:',
+      memory.relationshipStatus?.trim() ? `- บทบาทความสัมพันธ์: ${memory.relationshipStatus.trim()}` : null,
+      `- ความโรแมนติก: ${romance} (${romanceTier})`,
+      `- ความสนิทสนม: ${intimacy} (${intimacyTier})`,
+      'ให้ปรับน้ำเสียง ความอบอุ่น และระยะห่างให้สอดคล้องกับระดับความสัมพันธ์นี้อย่างเป็นธรรมชาติ',
+    ].filter((part): part is string => Boolean(part));
+    sections.push(relLines.join('\n'));
+  }
+  if (memory?.notes?.trim()) {
+    sections.push(`ความทรงจำและพล็อตสำคัญที่ต้องจำให้แม่น:\n${memory.notes.trim().slice(0, 800)}`);
+  }
   if (character.isAdult) sections.push(ADULT_DIRECTION);
 
   return sections.join('\n\n');
@@ -409,9 +462,10 @@ export async function streamOpenAIResponse(
   messages: Array<{ role: string; content: string }>,
   userMessage: string,
   preferredModel?: string | null,
-  persona?: PlayerPersona | null
+  persona?: PlayerPersona | null,
+  memory?: ConversationMemoryContext | null
 ): Promise<string> {
-  const systemPrompt = buildSystemPrompt(character, persona);
+  const systemPrompt = buildSystemPrompt(character, persona, memory);
 
   const chain = modelChain(preferredModel);
   let response: (Response & { body: ReadableStream<Uint8Array> }) | undefined;
@@ -468,8 +522,11 @@ export async function streamOpenAIResponse(
               .join('');
           }
           if (content) {
-            fullContent += content;
-            controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ content })}\n\n`));
+            const cleanChunk = sanitizeThaiTextLocal(content);
+            if (cleanChunk) {
+              fullContent += cleanChunk;
+              controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ content: cleanChunk })}\n\n`));
+            }
           }
         } catch {
           // A partial or non-JSON data line: skip it rather than aborting the reply.

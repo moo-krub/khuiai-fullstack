@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import { useSiteContent } from '@/lib/use-site-content';
-import { CHAT_LIST_CHANGED } from '@/lib/chat-events';
+import { CHAT_LIST_CHANGED, CHAT_ZEN_CHANGED } from '@/lib/chat-events';
 
 interface ChatItem {
   id: string;
@@ -33,7 +33,26 @@ export function Sidebar() {
   const [promoCode, setPromoCode] = useState('');
   const [codeFeedback, setCodeFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [rustOnline, setRustOnline] = useState(false);
+  const [chatZen, setChatZen] = useState(false);
   const pathname = usePathname();
+
+  useEffect(() => {
+    const syncZen = () => {
+      try {
+        setChatZen(localStorage.getItem('khuiai:chat-theme-mode') === 'zen');
+      } catch {
+        setChatZen(false);
+      }
+    };
+    syncZen();
+    const onZen = (e: Event) => {
+      const detail = (e as CustomEvent<{ zen?: boolean }>).detail;
+      if (typeof detail?.zen === 'boolean') setChatZen(detail.zen);
+      else syncZen();
+    };
+    window.addEventListener(CHAT_ZEN_CHANGED, onZen);
+    return () => window.removeEventListener(CHAT_ZEN_CHANGED, onZen);
+  }, []);
 
   useEffect(() => {
     fetch('/api/engine/status', { cache: 'no-store' })
@@ -103,6 +122,9 @@ export function Sidebar() {
   const isDiscover = pathname === '/discover';
   const isCreator = pathname === '/creator';
   const isCollections = pathname === '/collections';
+  const isChatRoute = pathname === '/chat' || pathname.startsWith('/chat/');
+
+  if (isChatRoute && chatZen) return null;
 
   return (
     <>
@@ -352,7 +374,7 @@ export function Sidebar() {
           </div>
           <Link
             href="/th/terms-and-policy"
-            className="font-athiti text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+            className="shrink-0 whitespace-nowrap font-athiti text-[11px] text-muted-foreground transition-colors hover:text-foreground"
           >
             ข้อกำหนดฯ
           </Link>

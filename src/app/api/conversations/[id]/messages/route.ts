@@ -7,7 +7,7 @@ import {
   HISTORY_TURNS, CHAT_LIMIT, CHAT_WINDOW_MS, CHAT_DAILY_LIMIT, DAY_MS,
   hasAiCredentials, streamMockResponse, streamOpenAIResponse, type PlayerPersona,
 } from '@/lib/chat-stream';
-import { analyzeAffinityWithRust } from '@/lib/rust-engine';
+import { analyzeAffinityWithRust, sanitizeThaiTextWithRust } from '@/lib/rust-engine';
 
 function sanitizePersona(raw: unknown): PlayerPersona | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -105,7 +105,14 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
               history,
               content.trim(),
               conversation.aiModel,
-              persona
+              persona,
+              {
+                relationshipStatus: conversation.relationshipStatus,
+                romance: conversation.romance,
+                intimacy: conversation.intimacy,
+                relationshipMode: conversation.relationshipMode,
+                notes: conversation.notes,
+              }
             );
           } else {
             assistantContent = await streamMockResponse(controller, conversation.character, content.trim());
@@ -116,8 +123,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
           logRouteError('POST /api/conversations/[id]/messages', error);
           assistantContent = await streamMockResponse(controller, conversation.character, content.trim());
         } finally {
-          // Save assistant message
-          await db.message.create({ data: { conversationId: id, role: 'ASSISTANT', content: assistantContent } });
+          // Sanitize via Rust Engine v0.3.0 before persisting to SQLite
+          const sanitized = await sanitizeThaiTextWithRust(assistantContent);
+          await db.message.create({ data: { conversationId: id, role: 'ASSISTANT', content: sanitized.text } });
           const clean = content.trim();
           const affinity = conversation.relationshipMode ? await analyzeAffinityWithRust(clean) : null;
           await db.conversation.update({

@@ -156,6 +156,52 @@ export function invalidateRustCatalogCache(): void {
   }).catch(() => {});
 }
 
+// Keep Thai, ASCII/Latin, Latin-1 Supplement, general punctuation/symbols, variation selectors, and Emoji.
+const DISALLOWED_SCRIPT_REGEX =
+  /[^\u0009-\u000D\u0020-\u007E\u00A0-\u00FF\u0E00-\u0E7F\u2000-\u2BFF\uFE00-\uFE0F\u{1F000}-\u{1FFFF}]/gu;
+
+/**
+ * Zero-latency local Thai roleplay sanitizer for streaming chunks.
+ * Strips stray hallucinated foreign scripts (e.g. Arabic/Cyrillic/CJK) inside Thai text.
+ */
+export function sanitizeThaiTextLocal(text: string): string {
+  if (!text) return '';
+  let removed = 0;
+  const cleaned = text.replace(DISALLOWED_SCRIPT_REGEX, () => {
+    removed += 1;
+    return '';
+  });
+  return removed > 0 ? cleaned.replace(/ {2,}/g, ' ') : cleaned;
+}
+
+export async function sanitizeThaiTextWithRust(
+  text: string,
+): Promise<{ text: string; removed: number; engine: 'rust' | 'ts-fallback' }> {
+  if (!text) return { text: '', removed: 0, engine: 'rust' };
+  try {
+    const res = await fetch(`${RUST_ENGINE_URL}/sanitize-rp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+      cache: 'no-store',
+      signal: AbortSignal.timeout(RUST_TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      const local = sanitizeThaiTextLocal(text);
+      return { text: local, removed: text.length - local.length, engine: 'ts-fallback' };
+    }
+    const data = await res.json();
+    return {
+      text: typeof data.text === 'string' ? data.text : text,
+      removed: Number(data.removed) || 0,
+      engine: 'rust',
+    };
+  } catch {
+    const local = sanitizeThaiTextLocal(text);
+    return { text: local, removed: text.length - local.length, engine: 'ts-fallback' };
+  }
+}
+
 export async function benchmarkRustVsJs(iterations = 10_000): Promise<BenchmarkResult> {
   const iters = Math.min(50_000, Math.max(500, Math.round(iterations)));
 

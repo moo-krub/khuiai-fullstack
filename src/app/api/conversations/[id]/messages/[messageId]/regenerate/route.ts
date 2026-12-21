@@ -7,6 +7,7 @@ import {
   HISTORY_TURNS, CHAT_LIMIT, CHAT_WINDOW_MS, CHAT_DAILY_LIMIT, DAY_MS,
   hasAiCredentials, streamMockResponse, streamOpenAIResponse,
 } from '@/lib/chat-stream';
+import { sanitizeThaiTextWithRust } from '@/lib/rust-engine';
 
 /**
  * Ask for a different reply.
@@ -106,7 +107,15 @@ export async function POST(
               conversation.character,
               history,
               prompt.content,
-              conversation.aiModel
+              conversation.aiModel,
+              null,
+              {
+                relationshipStatus: conversation.relationshipStatus,
+                romance: conversation.romance,
+                intimacy: conversation.intimacy,
+                relationshipMode: conversation.relationshipMode,
+                notes: conversation.notes,
+              }
             );
           } else {
             assistantContent = await streamMockResponse(controller, conversation.character, prompt.content);
@@ -115,8 +124,9 @@ export async function POST(
           logRouteError('POST /api/conversations/[id]/messages/[messageId]/regenerate', error);
           assistantContent = await streamMockResponse(controller, conversation.character, prompt.content);
         } finally {
+          const sanitized = await sanitizeThaiTextWithRust(assistantContent);
           await db.message.create({
-            data: { conversationId: id, role: 'ASSISTANT', content: assistantContent },
+            data: { conversationId: id, role: 'ASSISTANT', content: sanitized.text },
           });
           await db.conversation.update({ where: { id }, data: { updatedAt: new Date() } });
           // One message replaced one message, so the character's counter does not move.

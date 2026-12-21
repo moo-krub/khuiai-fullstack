@@ -4,6 +4,7 @@ import { getAuthUser } from '@/lib/auth';
 import { checkRateLimit } from '@/lib/rate-limit';
 import { logRouteError } from '@/lib/logger';
 import { generateCompletionText, hasAiCredentials } from '@/lib/chat-stream';
+import { sanitizeThaiTextLocal } from '@/lib/rust-engine';
 
 function fallbackSuggestions(charName: string): string[] {
   return [
@@ -113,6 +114,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       char.personality ? `บุคลิกตัวละคร: ${char.personality}` : null,
       char.scenario ? `สถานการณ์: ${char.scenario}` : null,
       personaName ? `ชื่อผู้เล่น: ${personaName}` : null,
+      conversation.notes?.trim() ? `ความทรงจำ/พล็อตสำคัญ: ${conversation.notes.trim().slice(0, 400)}` : null,
       '',
       'บทสนทนาล่าสุด:',
       transcript,
@@ -124,7 +126,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
     try {
       const raw = await generateCompletionText(systemPrompt, userPrompt, conversation.aiModel, 420);
-      const parsed = parseSuggestions(raw);
+      const parsed = parseSuggestions(raw).map((s) => sanitizeThaiTextLocal(s));
       if (parsed.length >= 2) {
         return NextResponse.json({ suggestions: parsed, source: 'ai' });
       }

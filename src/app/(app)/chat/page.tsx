@@ -4,6 +4,7 @@ import { useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
   Send, Loader2, ArrowLeft, Flag, BookOpen, PanelRight, Sparkles, MessageSquare, UserRound,
+  SlidersHorizontal, RotateCcw, AlertCircle, X,
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
 import { loginWithNext } from '@/lib/next-path';
@@ -20,6 +21,7 @@ import { HiddenReply } from '@/components/chat/hidden-reply';
 import {
   PERSONA_CHANGED,
   notifyChatListChanged,
+  notifyChatZenChanged,
   notifyConversationUpdated,
 } from '@/lib/chat-events';
 import { getActivePersona, type StoredPersona } from '@/lib/persona';
@@ -103,14 +105,78 @@ function ChatContent() {
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [readingModeOverride, setReadingModeOverride] = useState<boolean | null>(null);
-  const [desktopPanelOpen, setDesktopPanelOpen] = useState(true);
+  const [desktopPanelOpen, setDesktopPanelOpen] = useState(false);
   const [mobilePanelOpen, setMobilePanelOpen] = useState(false);
   const [activePersona, setActivePersona] = useState<StoredPersona | null>(null);
   const [personaModalOpen, setPersonaModalOpen] = useState(false);
   const [relationToast, setRelationToast] = useState<string | null>(null);
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [suggestionsLoading, setSuggestionsLoading] = useState(false);
-  const [suggestionsCollapsed, setSuggestionsCollapsed] = useState(false);
+  const [suggestionsCollapsed, setSuggestionsCollapsed] = useState(true);
+  const [chatMode, setChatMode] = useState<'glass' | 'focus' | 'zen'>('glass');
+  const [bgOpacity, setBgOpacity] = useState(42);
+  const [bgSoftBlur, setBgSoftBlur] = useState(false);
+  const [atmosphereOpen, setAtmosphereOpen] = useState(false);
+  const [fallbackNotice, setFallbackNotice] = useState(false);
+  const isGlass = chatMode === 'glass' || chatMode === 'zen';
+
+  // Hydrate atmosphere & declutter preferences safely on client
+  useEffect(() => {
+    try {
+      const m = localStorage.getItem('khuiai:chat-theme-mode');
+      if (m === 'glass' || m === 'focus' || m === 'zen') setChatMode(m);
+      const op = Number(localStorage.getItem('khuiai:chat-bg-opacity'));
+      if (Number.isFinite(op) && op >= 15 && op <= 75) setBgOpacity(op);
+      setBgSoftBlur(localStorage.getItem('khuiai:chat-bg-blur') === '1');
+      if (localStorage.getItem('khuiai:chat-panel-open') === '1') setDesktopPanelOpen(true);
+      const sc = localStorage.getItem('khuiai:suggest-collapsed');
+      if (sc === '0') setSuggestionsCollapsed(false);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  // Keep Sidebar Zen visibility in sync and restore Sidebar when leaving /chat
+  useEffect(() => {
+    notifyChatZenChanged(chatMode === 'zen');
+    return () => {
+      notifyChatZenChanged(false);
+    };
+  }, [chatMode]);
+
+  function updateChatMode(next: 'glass' | 'focus' | 'zen') {
+    setChatMode(next);
+    try { localStorage.setItem('khuiai:chat-theme-mode', next); } catch {}
+  }
+
+  function updateBgOpacity(next: number) {
+    setBgOpacity(next);
+    try { localStorage.setItem('khuiai:chat-bg-opacity', String(next)); } catch {}
+  }
+
+  function toggleBgSoftBlur() {
+    setBgSoftBlur((prev) => {
+      const next = !prev;
+      try { localStorage.setItem('khuiai:chat-bg-blur', next ? '1' : '0'); } catch {}
+      return next;
+    });
+  }
+
+  function toggleDesktopPanel() {
+    setDesktopPanelOpen((prev) => {
+      const next = !prev;
+      try { localStorage.setItem('khuiai:chat-panel-open', next ? '1' : '0'); } catch {}
+      return next;
+    });
+  }
+
+  function toggleSuggestions() {
+    setSuggestionsCollapsed((prev) => {
+      const next = !prev;
+      try { localStorage.setItem('khuiai:suggest-collapsed', next ? '1' : '0'); } catch {}
+      return next;
+    });
+  }
 
   useEffect(() => {
     const sync = () => setActivePersona(getActivePersona());
@@ -314,6 +380,7 @@ function ChatContent() {
     setMessages((prev) => [...prev, userMsg]);
     setStreaming(true);
     setStreamingText('');
+    setFallbackNotice(false);
 
     try {
       const res = await fetch(`/api/conversations/${conversationId}/messages`, {
@@ -433,7 +500,12 @@ function ChatContent() {
         const data = line.slice(6).trim();
         if (data === '[DONE]') { finished = true; break; }
         try {
-          const piece = JSON.parse(data).content || '';
+          const parsed = JSON.parse(data);
+          if (parsed.fallback === true) {
+            setFallbackNotice(true);
+            continue;
+          }
+          const piece = parsed.content || '';
           if (piece) {
             full += piece;
             scheduleFlush();
@@ -457,6 +529,7 @@ function ChatContent() {
     });
     setStreaming(true);
     setStreamingText('');
+    setFallbackNotice(false);
     try {
       const res = await fetch(`/api/conversations/${conversationId}/messages/${messageId}/regenerate`, {
         method: 'POST',
@@ -490,6 +563,7 @@ function ChatContent() {
     await reloadMessages();
     setStreaming(true);
     setStreamingText('');
+    setFallbackNotice(false);
     try {
       const stream = await fetch(`/api/conversations/${conversationId}/messages/${messageId}/regenerate`, {
         method: 'POST',
@@ -543,22 +617,30 @@ function ChatContent() {
 
   return (
     <div className="relative flex h-[calc(100svh-4rem)] overflow-hidden bg-background text-foreground">
-      {/* Subtle Ambient Character Backdrop */}
-      {character?.avatarUrl && (
+      {/* Immersive Transparent Character Wallpaper */}
+      {character?.avatarUrl && chatMode !== 'focus' && (
         <div className="pointer-events-none absolute inset-0 overflow-hidden">
           <img
             src={character.avatarUrl}
             alt=""
             aria-hidden="true"
-            className="h-full w-full scale-110 object-cover opacity-[0.06] blur-3xl dark:opacity-[0.11]"
+            style={{ opacity: bgOpacity / 100 }}
+            className={`h-full w-full object-cover object-top transition-[opacity,filter] duration-300 ${
+              bgSoftBlur ? 'scale-105 blur-xl' : 'scale-[1.01]'
+            }`}
           />
-          <div className="absolute inset-0 bg-gradient-to-b from-background/70 via-background/80 to-background" />
+          <div className="absolute inset-0 bg-gradient-to-b from-background/55 via-background/35 to-background/85 dark:from-black/55 dark:via-black/30 dark:to-black/82" />
+          <div className="absolute inset-0 bg-gradient-to-r from-background/45 via-transparent to-background/45 dark:from-black/45 dark:via-transparent dark:to-black/45" />
         </div>
       )}
 
       <div className="relative flex min-w-0 flex-1 flex-col">
         {/* Chat Header */}
-        <header className="flex h-14 shrink-0 items-center gap-2.5 border-b border-border/60 bg-card/75 px-3 backdrop-blur-xl md:px-4">
+        <header
+          className={`relative z-50 flex h-14 shrink-0 items-center gap-2.5 border-b px-3 backdrop-blur-xl transition-colors md:px-4 ${
+            isGlass ? 'border-white/10 bg-background/45 dark:bg-black/35' : 'border-border/60 bg-card/85'
+          }`}
+        >
           <Link
             href="/discover"
             aria-label="กลับไปหน้าสำรวจ"
@@ -592,6 +674,104 @@ function ChatContent() {
           )}
 
           <div className="ml-auto flex shrink-0 items-center gap-1">
+            {/* Atmosphere & Transparent Wallpaper Popover */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setAtmosphereOpen((v) => !v)}
+                aria-label="บรรยากาศและพื้นหลังโปร่งใส"
+                aria-expanded={atmosphereOpen}
+                title="บรรยากาศ & พื้นหลังโปร่งใส"
+                className={`flex h-9 w-9 items-center justify-center rounded-full transition-colors ${
+                  atmosphereOpen
+                    ? 'bg-[#F2572B]/20 text-[#F2572B]'
+                    : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+                }`}
+              >
+                <SlidersHorizontal className="h-4 w-4" />
+              </button>
+
+              {atmosphereOpen && (
+                <div
+                  className="fixed right-4 top-28 z-[100] w-64 rounded-2xl border border-white/15 bg-card/95 p-3.5 shadow-2xl backdrop-blur-2xl animate-fade-in md:absolute md:right-0 md:top-11"
+                  role="dialog"
+                  aria-label="ปรับบรรยากาศห้องแชท"
+                >
+                  <div className="mb-2.5 flex items-center justify-between">
+                    <span className="font-athiti text-xs font-bold text-foreground">บรรยากาศห้องแชท</span>
+                    <button
+                      type="button"
+                      onClick={() => setAtmosphereOpen(false)}
+                      aria-label="ปิด"
+                      className="flex h-6 w-6 items-center justify-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-1 rounded-xl border border-border/60 bg-muted/40 p-1">
+                    {([
+                      { key: 'glass', label: 'โปร่งใส' },
+                      { key: 'focus', label: 'โฟกัส' },
+                      { key: 'zen', label: 'นิยาย' },
+                    ] as const).map((opt) => (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => updateChatMode(opt.key)}
+                        className={`rounded-lg py-1.5 font-athiti text-[11px] font-bold transition-all ${
+                          chatMode === opt.key
+                            ? 'khui-gradient text-white shadow-sm'
+                            : 'text-muted-foreground hover:text-foreground'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {chatMode !== 'focus' && (
+                    <div className="mt-3 space-y-2.5">
+                      <div>
+                        <div className="mb-1 flex items-center justify-between font-athiti text-[11px]">
+                          <span className="text-muted-foreground">ความชัดพื้นหลัง</span>
+                          <span className="font-barlow font-bold text-foreground">{bgOpacity}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={15}
+                          max={75}
+                          step={1}
+                          value={bgOpacity}
+                          onChange={(e) => updateBgOpacity(Number(e.target.value))}
+                          className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-muted accent-[#F2572B]"
+                        />
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={toggleBgSoftBlur}
+                        className="flex w-full items-center justify-between rounded-xl border border-border/60 bg-muted/35 px-3 py-2 font-athiti text-[11px] font-semibold text-foreground transition-colors hover:border-[#F2572B]/40"
+                      >
+                        <span>เบลอนุ่มพื้นหลัง</span>
+                        <span
+                          className={`flex h-4 w-7 items-center rounded-full px-0.5 transition-colors ${
+                            bgSoftBlur ? 'justify-end bg-[#F2572B]' : 'justify-start bg-muted-foreground/40'
+                          }`}
+                        >
+                          <span className="h-3 w-3 rounded-full bg-white shadow-sm" />
+                        </span>
+                      </button>
+                    </div>
+                  )}
+
+                  <p className="mt-2.5 font-athiti text-[10px] leading-relaxed text-muted-foreground">
+                    โหมด <strong className="text-foreground">นิยาย</strong> จะซ่อนแถบเมนูซ้ายเพื่อเพิ่มพื้นที่อ่านเต็มตา
+                  </p>
+                </div>
+              )}
+            </div>
+
             <button
               type="button"
               onClick={() => setReadingModeOverride(!readingMode)}
@@ -623,7 +803,7 @@ function ChatContent() {
               <>
                 <button
                   type="button"
-                  onClick={() => setDesktopPanelOpen((v) => !v)}
+                  onClick={toggleDesktopPanel}
                   aria-label="แสดงหรือซ่อนข้อมูลความสัมพันธ์"
                   title="ข้อมูลความสัมพันธ์และโมเดล"
                   className={`hidden h-9 w-9 items-center justify-center rounded-full transition-colors desktop:flex ${
@@ -730,7 +910,9 @@ function ChatContent() {
                       className={`rounded-2xl px-4 py-3 shadow-sm ${
                         msg.role === 'USER'
                           ? 'rounded-br-sm khui-gradient text-white shadow-[#F2572B]/15'
-                          : 'rounded-bl-sm border border-border/70 bg-card/95 text-foreground'
+                          : isGlass
+                            ? 'rounded-bl-sm border border-white/15 bg-background/68 text-foreground shadow-lg shadow-black/15 backdrop-blur-md dark:bg-black/50'
+                            : 'rounded-bl-sm border border-border/70 bg-card/95 text-foreground'
                       }`}
                     >
                       {msg.role === 'USER' ? (
@@ -764,7 +946,13 @@ function ChatContent() {
           {streaming && streamingText && (
             <div className="flex justify-start animate-fade-in">
               {character && <CharacterAvatar character={character} size={32} className="mr-2.5 mt-1" />}
-              <div className="max-w-[85%] rounded-2xl rounded-bl-sm border border-border/70 bg-card/95 px-4 py-3 shadow-sm md:max-w-[78%]">
+              <div
+                className={`max-w-[85%] rounded-2xl rounded-bl-sm border px-4 py-3 shadow-sm md:max-w-[78%] ${
+                  isGlass
+                    ? 'border-white/15 bg-background/68 backdrop-blur-md dark:bg-black/50'
+                    : 'border-border/70 bg-card/95'
+                }`}
+              >
                 <RoleplayText text={streamingText} streaming />
               </div>
             </div>
@@ -773,22 +961,61 @@ function ChatContent() {
           <div ref={messagesEndRef} />
         </div>
 
-        {/* 2027 Editorial Roleplay Composer */}
-        <div className="relative shrink-0 border-t border-border/60 bg-card/75 px-3 py-3 backdrop-blur-xl md:px-4">
+        {/* 2027 Translucent Glass Roleplay Composer */}
+        <div
+          className={`relative shrink-0 border-t px-3 py-2.5 backdrop-blur-xl transition-colors md:px-4 ${
+            isGlass ? 'border-white/10 bg-background/40 dark:bg-black/38' : 'border-border/60 bg-card/85'
+          }`}
+        >
           {relationToast && (
             <div className="pointer-events-none absolute -top-9 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border border-rose-500/30 bg-card/95 px-3.5 py-1 font-athiti text-[11px] font-bold text-foreground shadow-lg backdrop-blur-xl animate-slide-up">
               {relationToast}
             </div>
           )}
           <div className="mx-auto max-w-3xl">
-            {/* Contextual AI Reply Suggestions */}
+            {/* Fallback Retry Banner when upstream AI temporarily returned fallback */}
+            {fallbackNotice && (
+              <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/12 px-3 py-2 font-athiti text-xs text-amber-200 backdrop-blur-md animate-fade-in">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                  <span className="truncate">AI ตอบกลับชั่วคราวไม่ทัน ระบบจึงใช้คำตอบสำรองให้ก่อน</span>
+                </span>
+                <div className="flex shrink-0 items-center gap-1">
+                  {messages.length > 0 && messages[messages.length - 1].role !== 'USER' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFallbackNotice(false);
+                        regenerate(messages[messages.length - 1].id);
+                      }}
+                      disabled={streaming}
+                      className="inline-flex items-center gap-1 rounded-full bg-amber-500/25 px-2.5 py-1 text-[11px] font-bold text-amber-100 transition-colors hover:bg-amber-500/40 disabled:opacity-40"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      ลองให้ AI ตอบใหม่
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setFallbackNotice(false)}
+                    aria-label="ปิดการแจ้งเตือน"
+                    className="flex h-6 w-6 items-center justify-center rounded-full text-amber-200/70 hover:bg-amber-500/20 hover:text-amber-100"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Contextual AI Reply Suggestions (shown when expanded) */}
             {conversationId && (
               <ReplySuggestions
                 suggestions={suggestions}
                 loading={suggestionsLoading}
                 disabled={streaming}
                 collapsed={suggestionsCollapsed}
-                onToggleCollapse={() => setSuggestionsCollapsed((v) => !v)}
+                glassMode={isGlass}
+                onToggleCollapse={toggleSuggestions}
                 onRefresh={() => fetchSuggestions(conversationId)}
                 onEdit={(text) => {
                   setInput(text);
@@ -800,48 +1027,85 @@ function ChatContent() {
               />
             )}
 
-            {/* Syntax helpers + active persona + custom shortcuts */}
-            <div className="mb-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            {/* Single-row sleek toolbar: Suggestions toggle + Persona + Minimal RP markup */}
+            <div className="mb-1.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+              {conversationId && (
+                <button
+                  type="button"
+                  onClick={toggleSuggestions}
+                  className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 font-athiti text-[11px] font-bold transition-all ${
+                    !suggestionsCollapsed
+                      ? 'border-[#F2572B]/55 bg-[#F2572B]/20 text-[#FAAF40]'
+                      : isGlass
+                        ? 'border-white/15 bg-black/35 text-white/90 hover:border-[#F2572B]/50 hover:bg-black/50'
+                        : 'border-border/70 bg-muted/50 text-foreground hover:border-[#F2572B]/40'
+                  }`}
+                  title="เปิดหรือพับคำตอบแนะนำจาก AI"
+                >
+                  <Sparkles className="h-3 w-3 text-[#FAAF40]" />
+                  <span>
+                    แนะนำคำตอบ
+                    {suggestionsLoading ? '...' : suggestions.length > 0 ? ` (${suggestions.length})` : ''}
+                  </span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setPersonaModalOpen(true)}
                 className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 font-athiti text-[11px] font-bold transition-colors ${
                   activePersona
-                    ? 'border-[#F2572B]/40 bg-[#F2572B]/12 text-[#F2572B]'
-                    : 'border-border/70 bg-muted/50 text-muted-foreground hover:border-[#F2572B]/40 hover:text-foreground'
+                    ? 'border-[#F2572B]/45 bg-[#F2572B]/15 text-[#FAAF40]'
+                    : isGlass
+                      ? 'border-white/15 bg-black/30 text-white/80 hover:border-white/30 hover:text-white'
+                      : 'border-border/70 bg-muted/50 text-muted-foreground hover:border-[#F2572B]/40 hover:text-foreground'
                 }`}
                 title="เปลี่ยนตัวตนสวมบทบาทของคุณ"
               >
                 <UserRound className="h-3 w-3" />
-                <span>{activePersona ? `${activePersona.emoji} ${activePersona.name}` : 'ตัวตนของคุณ'}</span>
+                <span>{activePersona ? `${activePersona.emoji} ${activePersona.name}` : 'ตัวตน'}</span>
               </button>
               <button
                 type="button"
                 onClick={() => insertMarkup('*', '*', 'การกระทำ')}
-                className="shrink-0 rounded-full border border-border/70 bg-muted/50 px-2.5 py-1 font-athiti text-[11px] font-medium text-muted-foreground transition-colors hover:border-[#F2572B]/40 hover:text-foreground"
+                title="แทรกบทบรรยายการกระทำ *...*"
+                className={`shrink-0 rounded-full border px-2.5 py-1 font-athiti text-[11px] font-medium transition-colors ${
+                  isGlass
+                    ? 'border-white/12 bg-black/25 text-white/75 hover:border-white/30 hover:text-white'
+                    : 'border-border/70 bg-muted/50 text-muted-foreground hover:border-[#F2572B]/40 hover:text-foreground'
+                }`}
               >
-                *การกระทำ*
+                *กระทำ*
               </button>
               <button
                 type="button"
                 onClick={() => insertMarkup('"', '"', 'คำพูด')}
-                className="shrink-0 rounded-full border border-border/70 bg-muted/50 px-2.5 py-1 font-athiti text-[11px] font-medium text-muted-foreground transition-colors hover:border-[#F2572B]/40 hover:text-foreground"
+                title='แทรกคำพูด "..."'
+                className={`shrink-0 rounded-full border px-2.5 py-1 font-athiti text-[11px] font-medium transition-colors ${
+                  isGlass
+                    ? 'border-white/12 bg-black/25 text-white/75 hover:border-white/30 hover:text-white'
+                    : 'border-border/70 bg-muted/50 text-muted-foreground hover:border-[#F2572B]/40 hover:text-foreground'
+                }`}
               >
-                &ldquo;คำพูด&rdquo;
+                &ldquo;พูด&rdquo;
               </button>
               <button
                 type="button"
                 onClick={() => insertMarkup('[💭 ', ']', 'ความคิดในใจ')}
-                className="shrink-0 rounded-full border border-border/70 bg-muted/50 px-2.5 py-1 font-athiti text-[11px] font-medium text-muted-foreground transition-colors hover:border-[#F2572B]/40 hover:text-foreground"
+                title="แทรกความคิดในใจ [💭 ...]"
+                className={`shrink-0 rounded-full border px-2.5 py-1 font-athiti text-[11px] font-medium transition-colors ${
+                  isGlass
+                    ? 'border-white/12 bg-black/25 text-white/75 hover:border-white/30 hover:text-white'
+                    : 'border-border/70 bg-muted/50 text-muted-foreground hover:border-[#F2572B]/40 hover:text-foreground'
+                }`}
               >
-                [💭 ความคิด]
+                💭 คิด
               </button>
               {shortcuts.map((s, i) => (
                 <button
                   key={i}
                   type="button"
                   onClick={() => setInput((prev) => (prev ? `${prev} ${s.text}` : s.text))}
-                  className="shrink-0 rounded-full border border-[#F2572B]/25 bg-[#F2572B]/10 px-2.5 py-1 font-athiti text-[11px] font-medium text-[#F2572B] transition-colors hover:bg-[#F2572B]/20"
+                  className="shrink-0 rounded-full border border-[#F2572B]/30 bg-[#F2572B]/15 px-2.5 py-1 font-athiti text-[11px] font-medium text-[#FAAF40] transition-colors hover:bg-[#F2572B]/25"
                 >
                   {s.label}
                 </button>
@@ -850,7 +1114,11 @@ function ChatContent() {
 
             <form
               onSubmit={sendMessage}
-              className="flex items-end gap-2 rounded-2xl border border-border/80 bg-background/85 p-1.5 shadow-sm transition-all focus-within:border-[#F2572B]/55 focus-within:ring-2 focus-within:ring-[#F2572B]/15"
+              className={`flex items-end gap-2 rounded-2xl border p-1.5 shadow-sm transition-all focus-within:border-[#F2572B]/60 focus-within:ring-2 focus-within:ring-[#F2572B]/20 ${
+                isGlass
+                  ? 'border-white/15 bg-background/55 backdrop-blur-md dark:bg-black/48'
+                  : 'border-border/80 bg-background/85'
+              }`}
             >
               <textarea
                 ref={composerRef}

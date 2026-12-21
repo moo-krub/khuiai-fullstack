@@ -3,6 +3,7 @@ mod budget;
 mod catalog;
 mod json;
 mod rp_parser;
+mod sanitizer;
 mod server;
 
 use std::env;

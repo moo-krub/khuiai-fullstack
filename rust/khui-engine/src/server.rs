@@ -10,8 +10,9 @@ use crate::budget::handle_token_estimate;
 use crate::catalog::CatalogIndex;
 use crate::json::{escape_json_str, extract_string_field, extract_u64_field};
 use crate::rp_parser::{parse_roleplay, plain_text, spoken_text};
+use crate::sanitizer::sanitize_thai_rp;
 
-pub const ENGINE_VERSION: &str = "0.2.0";
+pub const ENGINE_VERSION: &str = "0.3.0";
 
 pub const BENCH_SAMPLE: &str =
     "*คิรินถอดเสื้อโค้ทกลิ่นสนคลุมไหล่ให้คุณเบาๆ ก่อนจะยิ้มอย่างอบอุ่น* \"หายใจเข้าลึกๆ นะครับ… ไม่ต้องกลัว ผมอยู่ตรงนี้\" [💭 กลิ่นของเธอทำให้ใจผมเต้นแรงขึ้นทุกที] /grad{คำสัญญาใต้แสงดาว}/";
@@ -193,6 +194,19 @@ fn handle_client(mut stream: TcpStream, state: &State) -> std::io::Result<()> {
         }
         ("POST", "/budget-tokens") => {
             let json = handle_token_estimate(&body);
+            send_json(&mut stream, "200 OK", &json)
+        }
+        ("POST", "/sanitize-rp") => {
+            let text = extract_string_field(&body, "text").unwrap_or_default();
+            let t0 = Instant::now();
+            let (clean, removed) = sanitize_thai_rp(&text);
+            let elapsed_us = t0.elapsed().as_micros() as u64;
+            let json = format!(
+                r#"{{"text":"{}","removed":{},"elapsed_us":{},"engine":"khui-engine-rust"}}"#,
+                escape_json_str(&clean),
+                removed,
+                elapsed_us
+            );
             send_json(&mut stream, "200 OK", &json)
         }
         ("POST", "/catalog/sync") => {

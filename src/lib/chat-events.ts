@@ -5,6 +5,7 @@
 export const CHAT_LIST_CHANGED = 'khuiai:chat-list-changed';
 export const CONVERSATION_UPDATED = 'khuiai:conversation-updated';
 export const PERSONA_CHANGED = 'khuiai:persona-changed';
+export const CHAT_ZEN_CHANGED = 'khuiai:chat-zen-changed';
 
 export function notifyChatListChanged(): void {
   if (typeof window !== 'undefined') window.dispatchEvent(new Event(CHAT_LIST_CHANGED));
@@ -18,4 +19,10 @@ export function notifyConversationUpdated(conversationId: string): void {
 
 export function notifyPersonaChanged(): void {
   if (typeof window !== 'undefined') window.dispatchEvent(new Event(PERSONA_CHANGED));
+}
+
+export function notifyChatZenChanged(zen: boolean): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(CHAT_ZEN_CHANGED, { detail: { zen } }));
+  }
 }
