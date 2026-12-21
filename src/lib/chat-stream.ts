@@ -93,7 +93,16 @@ export function modelChain(preferred?: string | null): string[] {
 }
 
 export function hasAiCredentials(): boolean {
-  return Boolean(process.env.GEMINI_API_KEY?.trim() || process.env.OPENAI_API_KEY?.trim());
+  return Boolean(
+    process.env.GEMINI_API_KEY?.trim() ||
+      process.env.MODEL_API_KEY?.trim() ||
+      process.env.META_API_KEY?.trim() ||
+      process.env.OPENAI_API_KEY?.trim()
+  );
+}
+
+export function isMetaResponsesModel(model: string): boolean {
+  return /^muse-/i.test(model) && Boolean(process.env.MODEL_API_KEY?.trim() || process.env.META_API_KEY?.trim());
 }
 
 export function isGeminiNative(model: string, baseUrl: string): boolean {
@@ -168,6 +177,38 @@ export async function openUpstream(
 ): Promise<Response & { body: ReadableStream<Uint8Array> }> {
   const baseUrl = (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, '');
   const maxTokens = Number(process.env.AI_MAX_TOKENS) || 800;
+
+  if (isMetaResponsesModel(model)) {
+    const apiKey = process.env.MODEL_API_KEY?.trim() || process.env.META_API_KEY?.trim();
+    const metaBase = (process.env.META_AI_BASE_URL || 'https://api.meta.ai/v1').replace(/\/+$/, '');
+    const inputItems = [
+      ...messages
+        .filter(m => m.content?.trim())
+        .map(m => ({
+          role: m.role.toLowerCase() === 'user' ? 'user' : 'assistant',
+          content: [{ type: m.role.toLowerCase() === 'user' ? 'input_text' : 'output_text', text: m.content }],
+        })),
+      { role: 'user', content: [{ type: 'input_text', text: userMessage }] },
+    ];
+
+    const response = await fetch(`${metaBase}/responses`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({
+        model,
+        instructions: systemPrompt,
+        input: inputItems,
+        max_output_tokens: maxTokens,
+        stream: true,
+      }),
+    });
+
+    if (!response.ok || !response.body) {
+      const detail = await response.text().catch(() => '');
+      throw new Error(`Meta AI upstream ${response.status} for ${model}: ${detail.slice(0, 200)}`);
+    }
+    return response as Response & { body: ReadableStream<Uint8Array> };
+  }
 
   if (isGeminiNative(model, baseUrl)) {
     const apiKey = process.env.GEMINI_API_KEY?.trim() || process.env.OPENAI_API_KEY?.trim();
@@ -247,7 +288,37 @@ export async function generateCompletionText(
 
   for (const model of chain) {
     try {
-      if (isGeminiNative(model, baseUrl)) {
+      if (isMetaResponsesModel(model)) {
+        const apiKey = process.env.MODEL_API_KEY?.trim() || process.env.META_API_KEY?.trim();
+        const metaBase = (process.env.META_AI_BASE_URL || 'https://api.meta.ai/v1').replace(/\/+$/, '');
+        const res = await fetch(`${metaBase}/responses`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+          body: JSON.stringify({
+            model,
+            instructions: systemPrompt,
+            input: [{ role: 'user', content: [{ type: 'input_text', text: userPrompt }] }],
+            max_output_tokens: maxTokens,
+            stream: false,
+          }),
+          signal: AbortSignal.timeout(12_000),
+        });
+        if (!res.ok) {
+          const detail = await res.text().catch(() => '');
+          throw new Error(`Meta AI ${res.status}: ${detail.slice(0, 160)}`);
+        }
+        const json = await res.json();
+        let text = typeof json?.output_text === 'string' ? json.output_text : '';
+        if (!text && Array.isArray(json?.output)) {
+          text = json.output
+            .flatMap((o: { content?: Array<{ text?: string }> }) => (Array.isArray(o?.content) ? o.content : []))
+            .map((c: { text?: string }) => (typeof c?.text === 'string' ? c.text : ''))
+            .join('');
+        }
+        text = text.trim();
+        if (text) return sanitizeThaiTextLocal(text);
+        throw new Error('Empty Meta AI response');
+      } else if (isGeminiNative(model, baseUrl)) {
         const apiKey = process.env.GEMINI_API_KEY?.trim() || process.env.OPENAI_API_KEY?.trim();
         const isGemma = /^gemma-/i.test(model);
         const geminiBase = baseUrl.includes('generativelanguage.googleapis.com')
@@ -551,8 +622,11 @@ export async function streamOpenAIResponse(
             blockedReason = finishReason;
           }
 
-          // Support both OpenAI delta format and native Gemini SSE candidate parts
+          // Support OpenAI Chat Completions, Meta AI Responses API, and native Gemini SSE
           let content = parsed.choices?.[0]?.delta?.content || '';
+          if (!content && parsed.type === 'response.output_text.delta' && typeof parsed.delta === 'string') {
+            content = parsed.delta;
+          }
           if (!content && Array.isArray(parsed.candidates?.[0]?.content?.parts)) {
             content = parsed.candidates[0].content.parts
               .filter((p: { text?: string; thought?: boolean }) => !p.thought && typeof p.text === 'string')
