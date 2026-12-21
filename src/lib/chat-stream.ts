@@ -456,6 +456,20 @@ export function buildSystemPrompt(
   return sections.join('\n\n');
 }
 
+const BLOCKED_FINISH_REASONS = new Set([
+  'SAFETY',
+  'PROHIBITED_CONTENT',
+  'BLOCKLIST',
+  'SPII',
+  'RECITATION',
+  'IMAGE_SAFETY',
+]);
+
+function hasMeaningfulReply(text: string): boolean {
+  const stripped = text.replace(/[\s*"'“”‘’.,!?…\-–—\[\](){}:;💭]/g, '');
+  return stripped.length >= 4;
+}
+
 export async function streamOpenAIResponse(
   controller: ReadableStreamDefaultController,
   character: PromptCharacter,
@@ -488,11 +502,19 @@ export async function streamOpenAIResponse(
   }
 
   let fullContent = '';
+  // Buffer the opening characters so a stray "*" or punctuation token emitted right before
+  // a mid-stream safety filter cut-off never flashes on screen or gets saved as a broken reply.
+  let openingBuffer = '';
+  let flushedOpening = false;
+  let blockedReason: string | null = null;
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
-  // SSE events can be split across reads, and Thai characters are multi-byte —
-  // buffer both the bytes (stream: true) and the partial trailing line.
   let buffer = '';
+
+  const emitChunk = (chunkText: string) => {
+    fullContent += chunkText;
+    controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ content: chunkText })}\n\n`));
+  };
 
   try {
     while (true) {
@@ -508,11 +530,27 @@ export async function streamOpenAIResponse(
         if (!line.startsWith('data:')) continue;
         const data = line.slice(5).trim();
         if (data === '[DONE]') {
+          if (!flushedOpening) {
+            if (!hasMeaningfulReply(openingBuffer)) {
+              throw new Error(`AI stream returned empty/stub content (${JSON.stringify(openingBuffer)})`);
+            }
+            emitChunk(openingBuffer);
+            flushedOpening = true;
+          }
           controller.enqueue(new TextEncoder().encode('data: [DONE]\n\n'));
           return fullContent;
         }
         try {
           const parsed = JSON.parse(data);
+          const promptBlock = parsed.promptFeedback?.blockReason;
+          if (typeof promptBlock === 'string' && promptBlock) {
+            blockedReason = promptBlock;
+          }
+          const finishReason = parsed.candidates?.[0]?.finishReason;
+          if (typeof finishReason === 'string' && BLOCKED_FINISH_REASONS.has(finishReason)) {
+            blockedReason = finishReason;
+          }
+
           // Support both OpenAI delta format and native Gemini SSE candidate parts
           let content = parsed.choices?.[0]?.delta?.content || '';
           if (!content && Array.isArray(parsed.candidates?.[0]?.content?.parts)) {
@@ -523,9 +561,16 @@ export async function streamOpenAIResponse(
           }
           if (content) {
             const cleanChunk = sanitizeThaiTextLocal(content);
-            if (cleanChunk) {
-              fullContent += cleanChunk;
-              controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ content: cleanChunk })}\n\n`));
+            if (!cleanChunk) continue;
+            if (!flushedOpening) {
+              openingBuffer += cleanChunk;
+              if (hasMeaningfulReply(openingBuffer) || openingBuffer.length >= 16) {
+                emitChunk(openingBuffer);
+                openingBuffer = '';
+                flushedOpening = true;
+              }
+            } else {
+              emitChunk(cleanChunk);
             }
           }
         } catch {
@@ -534,14 +579,25 @@ export async function streamOpenAIResponse(
       }
     }
   } catch (error) {
-    // The connection dropped mid-reply. Keep whatever reached the client and end
-    // the stream cleanly — replaying a mock answer on top would read as the
-    // character contradicting itself. With nothing sent yet, let the caller fall
-    // back instead.
-    if (!fullContent) throw error;
+    if (!flushedOpening || !fullContent) throw error;
     logWarning('ai_stream_interrupted', { charactersDelivered: fullContent.length });
     controller.enqueue(new TextEncoder().encode('data: [DONE]\n\n'));
     return fullContent;
+  }
+
+  // Handle Gemini closing the stream after a safety block or emitting only a stub like "*".
+  if (!flushedOpening) {
+    if (blockedReason) {
+      logWarning('ai_stream_blocked', { reason: blockedReason, bufferedChars: openingBuffer.length });
+      throw new Error(`AI upstream blocked before meaningful output: ${blockedReason}`);
+    }
+    if (!hasMeaningfulReply(openingBuffer)) {
+      logWarning('ai_stream_stub_discarded', { preview: openingBuffer });
+      throw new Error(`AI upstream returned stub content: ${JSON.stringify(openingBuffer)}`);
+    }
+    emitChunk(openingBuffer);
+  } else if (blockedReason) {
+    logWarning('ai_stream_truncated_by_filter', { reason: blockedReason, charactersDelivered: fullContent.length });
   }
 
   // Some providers (e.g. OKMD) close the stream without a [DONE] sentinel.
