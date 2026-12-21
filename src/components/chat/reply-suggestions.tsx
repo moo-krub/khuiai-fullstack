@@ -17,23 +17,23 @@ interface ReplySuggestionsProps {
 function SuggestionInlineText({ text, glassMode }: { text: string; glassMode?: boolean }) {
   const nodes = parseRoleplay(text);
   return (
-    <span className="block truncate font-athiti text-[13px] leading-snug">
+    <span className="block truncate font-thai text-[13.5px] leading-snug">
       {nodes.map((node, i) => {
         if (node.type === 'narration') {
           return (
-            <em
+            <span
               key={i}
-              className={glassMode ? 'italic text-white/70' : 'italic text-muted-foreground'}
+              className={glassMode ? 'font-normal text-white/75' : 'font-normal text-muted-foreground'}
             >
               *{node.value}*
-            </em>
+            </span>
           );
         }
         if (node.type === 'speech') {
           return (
             <span
               key={i}
-              className={glassMode ? 'font-medium text-white' : 'font-medium text-foreground'}
+              className={glassMode ? 'font-semibold text-white' : 'font-semibold text-foreground'}
             >
               &ldquo;{node.value}&rdquo;
             </span>

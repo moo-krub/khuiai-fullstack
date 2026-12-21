@@ -10,7 +10,7 @@ import { useAuth } from '@/lib/auth-context';
 import { loginWithNext } from '@/lib/next-path';
 import { RelationshipPanel } from '@/components/chat/relationship-panel';
 import { ReportDialog } from '@/components/report-dialog';
-import { RoleplayText } from '@/components/chat/roleplay-text';
+import { RoleplayText, type RoleplayFontSize } from '@/components/chat/roleplay-text';
 import { MessageActions } from '@/components/chat/message-actions';
 import { ReplySuggestions } from '@/components/chat/reply-suggestions';
 import { PersonaSelector } from '@/components/persona-selector';
@@ -117,6 +117,7 @@ function ChatContent() {
   const [chatMode, setChatMode] = useState<'glass' | 'focus' | 'zen'>('glass');
   const [bgOpacity, setBgOpacity] = useState(42);
   const [bgSoftBlur, setBgSoftBlur] = useState(false);
+  const [chatFontSize, setChatFontSize] = useState<RoleplayFontSize>('md');
   const [atmosphereOpen, setAtmosphereOpen] = useState(false);
   const [fallbackNotice, setFallbackNotice] = useState(false);
   const [attachedImage, setAttachedImage] = useState<string | null>(null);
@@ -136,6 +137,8 @@ function ChatContent() {
       const op = Number(localStorage.getItem('khuiai:chat-bg-opacity'));
       if (Number.isFinite(op) && op >= 15 && op <= 75) setBgOpacity(op);
       setBgSoftBlur(localStorage.getItem('khuiai:chat-bg-blur') === '1');
+      const fs = localStorage.getItem('khuiai:chat-font-size');
+      if (fs === 'sm' || fs === 'md' || fs === 'lg') setChatFontSize(fs);
       if (localStorage.getItem('khuiai:chat-panel-open') === '1') setDesktopPanelOpen(true);
       const sc = localStorage.getItem('khuiai:suggest-collapsed');
       if (sc === '0') setSuggestionsCollapsed(false);
@@ -160,6 +163,11 @@ function ChatContent() {
   function updateBgOpacity(next: number) {
     setBgOpacity(next);
     try { localStorage.setItem('khuiai:chat-bg-opacity', String(next)); } catch {}
+  }
+
+  function updateChatFontSize(next: RoleplayFontSize) {
+    setChatFontSize(next);
+    try { localStorage.setItem('khuiai:chat-font-size', next); } catch {}
   }
 
   function toggleBgSoftBlur() {
@@ -934,6 +942,32 @@ function ChatContent() {
                     </div>
                   )}
 
+                  <div className="mt-3">
+                    <span className="mb-1.5 block font-thai text-[11px] font-medium text-muted-foreground">
+                      ขนาดตัวอักษรอ่านนิยาย
+                    </span>
+                    <div className="grid grid-cols-3 gap-1 rounded-xl border border-border/60 bg-muted/40 p-1">
+                      {([
+                        { key: 'sm', label: 'เล็ก' },
+                        { key: 'md', label: 'กลาง' },
+                        { key: 'lg', label: 'ใหญ่' },
+                      ] as const).map((opt) => (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          onClick={() => updateChatFontSize(opt.key)}
+                          className={`rounded-lg py-1 font-thai text-[11px] font-semibold transition-all ${
+                            chatFontSize === opt.key
+                              ? 'khui-gradient text-white shadow-sm'
+                              : 'text-muted-foreground hover:text-foreground'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
                   <p className="mt-2.5 font-athiti text-[10px] leading-relaxed text-muted-foreground">
                     โหมด <strong className="text-foreground">นิยาย</strong> จะซ่อนแถบเมนูซ้ายเพื่อเพิ่มพื้นที่อ่านเต็มตา
                   </p>
@@ -1076,12 +1110,12 @@ function ChatContent() {
                 ) : (
                   <>
                     <div
-                      className={`rounded-2xl px-4 py-3 shadow-sm ${
+                      className={`rounded-2xl px-4 py-3.5 shadow-sm ${
                         msg.role === 'USER'
-                          ? 'rounded-br-sm khui-gradient text-white shadow-[#F2572B]/15'
+                          ? 'rounded-br-sm khui-gradient text-white shadow-[#F2572B]/20'
                           : isGlass
-                            ? 'rounded-bl-sm border border-white/15 bg-background/68 text-foreground shadow-lg shadow-black/15 backdrop-blur-md dark:bg-black/50'
-                            : 'rounded-bl-sm border border-border/70 bg-card/95 text-foreground'
+                            ? 'rounded-bl-sm border border-white/15 bg-background/82 text-foreground shadow-xl shadow-black/25 backdrop-blur-md dark:bg-zinc-950/78'
+                            : 'rounded-bl-sm border border-border/70 bg-card text-foreground'
                       }`}
                     >
                       {msg.role === 'USER' ? (
@@ -1101,15 +1135,15 @@ function ChatContent() {
                             </button>
                           )}
                           {!(msg.imageUrl && msg.content === '(ส่งรูปภาพ)') && (
-                            <p className="whitespace-pre-wrap font-athiti text-sm leading-relaxed">{msg.content}</p>
+                            <p className="whitespace-pre-wrap font-thai text-[15.5px] leading-[1.75]">{msg.content}</p>
                           )}
                         </div>
                       ) : containsBannedWord(msg.content, bannedWords) ? (
                         <HiddenReply>
-                          <RoleplayText text={msg.content} />
+                          <RoleplayText text={msg.content} size={readingMode ? 'lg' : chatFontSize} />
                         </HiddenReply>
                       ) : (
-                        <RoleplayText text={msg.content} />
+                        <RoleplayText text={msg.content} size={readingMode ? 'lg' : chatFontSize} />
                       )}
                     </div>
                     <MessageActions
@@ -1134,13 +1168,13 @@ function ChatContent() {
             <div className="flex justify-start animate-fade-in">
               {character && <CharacterAvatar character={character} size={32} className="mr-2.5 mt-1" />}
               <div
-                className={`max-w-[85%] rounded-2xl rounded-bl-sm border px-4 py-3 shadow-sm md:max-w-[78%] ${
+                className={`max-w-[85%] rounded-2xl rounded-bl-sm border px-4 py-3.5 shadow-xl md:max-w-[78%] ${
                   isGlass
-                    ? 'border-white/15 bg-background/68 backdrop-blur-md dark:bg-black/50'
-                    : 'border-border/70 bg-card/95'
+                    ? 'border-white/15 bg-background/82 backdrop-blur-md dark:bg-zinc-950/78'
+                    : 'border-border/70 bg-card'
                 }`}
               >
-                <RoleplayText text={streamingText} streaming />
+                <RoleplayText text={streamingText} streaming size={readingMode ? 'lg' : chatFontSize} />
               </div>
             </div>
           )}
@@ -1411,7 +1445,7 @@ function ChatContent() {
                   onPaste={handlePaste}
                   disabled={streaming}
                   placeholder={`พิมพ์ข้อความหรือวางรูป (Ctrl+V) ถึง ${character?.name || 'ตัวละคร'}...`}
-                  className="max-h-36 min-h-[38px] flex-1 resize-none bg-transparent px-2 py-2 font-athiti text-sm text-foreground placeholder:text-muted-foreground focus:outline-none disabled:opacity-50"
+                  className="max-h-36 min-h-[38px] flex-1 resize-none bg-transparent px-2 py-2 font-thai text-[15px] text-foreground placeholder:text-muted-foreground focus:outline-none disabled:opacity-50"
                 />
                 <button
                   type="submit"

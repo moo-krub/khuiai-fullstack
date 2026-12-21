@@ -16,6 +16,7 @@ const config: Config = {
       fontFamily: {
         sans: ['var(--font-barlow)', 'var(--font-athiti)', 'sans-serif'],
         athiti: ['var(--font-athiti)', 'sans-serif'],
+        thai: ['"Noto Sans Thai"', 'var(--font-athiti)', 'sans-serif'],
         barlow: ['var(--font-barlow)', 'sans-serif'],
       },
       colors: {
