@@ -18,6 +18,7 @@
     "db:seed:creators": "tsx prisma/seed-creators.ts",
     "images:creators": "tsx scripts/download-creator-avatars.ts",
     "db:seed:expansion": "tsx prisma/seed-expansion.ts",
+    "db:seed:tunwalai": "tsx prisma/seed-tunwalai.ts",
     "rust:build": "cargo build --release --manifest-path rust/khui-engine/Cargo.toml",
     "rust:test": "cargo test --manifest-path rust/khui-engine/Cargo.toml",
     "rust:bench": "rust/khui-engine/target/release/khui-engine.exe --bench",
