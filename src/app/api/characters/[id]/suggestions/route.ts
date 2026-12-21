@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { getAuthUser } from '@/lib/auth';
-import { checkRateLimit } from '@/lib/rate-limit';
+import { checkRateLimitWithRust } from '@/lib/rate-limit';
 import { logRouteError } from '@/lib/logger';
 import { fallbackSuggestions, generateRoleplaySuggestions } from '@/lib/suggestions';
 
@@ -32,7 +32,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
-    const rate = checkRateLimit(`suggest:min:${authUser.userId}`, 30, 60_000);
+    const rate = await checkRateLimitWithRust(`suggest:min:${authUser.userId}`, 30, 60_000);
     if (!rate.allowed) {
       return NextResponse.json({
         suggestions: fallbackSuggestions(character.name),

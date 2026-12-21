@@ -47,6 +47,7 @@ interface DetailCharacter {
   emojis: Array<{ id: string; emotion: string; url: string }>;
   supportCast: Array<{ id: string; name: string; avatarUrl?: string | null; description?: string | null }>;
   moreFromCreator?: RelatedChar[];
+  similarCharacters?: RelatedChar[];
   viewer: { hasLiked: boolean; hasBookmarked: boolean };
 }
 
@@ -520,6 +521,53 @@ export function CharacterDetailDialog({ characterId, onClose }: { characterId: s
                 </div>
               )}
             </div>
+
+            {/* Similar Characters (Rust Tag-Similarity Recommender) */}
+            {character.similarCharacters && character.similarCharacters.length > 0 && (
+              <div className="mt-6 border-t border-border/60 pt-4">
+                <div className="mb-2.5 flex items-center justify-between">
+                  <p className="inline-flex items-center gap-1.5 font-athiti text-xs font-bold text-muted-foreground">
+                    <Sparkles className="h-3.5 w-3.5 text-[#FAAF40]" />
+                    ตัวละครคล้ายกันที่คุณน่าจะชอบ
+                  </p>
+                  <span className="rounded-full border border-orange-500/30 bg-orange-500/10 px-2 py-0.5 font-barlow text-[9px] font-bold text-orange-400">
+                    🦀 Rust Match
+                  </span>
+                </div>
+                <div className="flex gap-2.5 overflow-x-auto pb-1 no-scrollbar">
+                  {character.similarCharacters.map((rel) => (
+                    <button
+                      key={rel.id}
+                      type="button"
+                      onClick={() => setActiveId(rel.id)}
+                      className="group w-28 shrink-0 text-left"
+                    >
+                      <div className="relative aspect-[3/4] w-full overflow-hidden rounded-xl border border-border/60 bg-muted">
+                        {rel.avatarUrl ? (
+                          <img
+                            src={rel.avatarUrl}
+                            alt={rel.name}
+                            loading="lazy"
+                            decoding="async"
+                            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                          />
+                        ) : (
+                          <div className="h-full w-full khui-gradient opacity-50" />
+                        )}
+                        {rel.isAdult && (
+                          <span className="absolute right-1.5 top-1.5 rounded-full bg-rose-600/90 px-1.5 py-0.5 font-barlow text-[8px] font-bold text-white">
+                            18+
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1.5 line-clamp-1 font-athiti text-xs font-bold text-foreground group-hover:text-[#F2572B]">
+                        {rel.name}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* More from the same Creator */}
             {character.moreFromCreator && character.moreFromCreator.length > 0 && (

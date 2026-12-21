@@ -198,6 +198,82 @@ impl CatalogIndex {
             elapsed_us
         )
     }
+
+    /// Weighted Jaccard tag-similarity recommender over the in-memory character catalog.
+    pub fn recommend_from_json(&self, body: &str) -> String {
+        let t0 = Instant::now();
+        let source_id = extract_string_field(body, "character_id").unwrap_or_default();
+        let tags_csv = extract_string_field(body, "tags").unwrap_or_default();
+        let safe_mode = extract_u64_field(body, "safe_mode").unwrap_or(0) == 1
+            || body.contains("\"safe_mode\":true");
+        let limit = extract_u64_field(body, "limit").unwrap_or(6).clamp(1, 20) as usize;
+
+        let guard = match self.items.read() {
+            Ok(g) => g,
+            Err(_) => {
+                return r#"{"ids":[],"elapsed_us":0,"engine":"khui-engine-rust"}"#.to_string();
+            }
+        };
+
+        let mut source_tags: Vec<String> = guard
+            .iter()
+            .find(|c| c.id == source_id)
+            .map(|c| c.tags.clone())
+            .unwrap_or_default();
+
+        if source_tags.is_empty() && !tags_csv.is_empty() {
+            source_tags = tags_csv
+                .split(',')
+                .map(|t| t.trim().to_lowercase())
+                .filter(|t| !t.is_empty())
+                .collect();
+        }
+
+        let mut scored: Vec<(u64, u64, &IndexedCharacter)> = Vec::with_capacity(guard.len());
+        for ch in guard.iter() {
+            if ch.id == source_id {
+                continue;
+            }
+            if safe_mode && ch.is_adult {
+                continue;
+            }
+
+            let overlap = if !source_tags.is_empty() && !ch.tags.is_empty() {
+                ch.tags
+                    .iter()
+                    .filter(|t| source_tags.iter().any(|st| st == *t))
+                    .count() as u64
+            } else {
+                0
+            };
+
+            let union = (source_tags.len() + ch.tags.len()) as u64 - overlap;
+            let jaccard = if union > 0 {
+                (overlap * 1000) / union
+            } else {
+                0
+            };
+            let popularity_boost = ch.chat_count.min(100_000) / 500;
+            let total_score = jaccard + popularity_boost;
+
+            scored.push((total_score, ch.chat_count, ch));
+        }
+
+        scored.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+
+        let ids_json: Vec<String> = scored
+            .into_iter()
+            .take(limit)
+            .map(|(_, _, ch)| format!(r#""{}""#, escape_json_str(&ch.id)))
+            .collect();
+
+        let elapsed_us = t0.elapsed().as_micros() as u64;
+        format!(
+            r#"{{"ids":[{}],"elapsed_us":{},"engine":"khui-engine-rust"}}"#,
+            ids_json.join(","),
+            elapsed_us
+        )
+    }
 }
 
 #[cfg(test)]
@@ -217,5 +293,22 @@ mod tests {
 
         let safe_all = idx.search_from_json(r#"{"safe_mode":true,"sort":"popular"}"#);
         assert!(safe_all.contains(r#""total":1"#));
+    }
+
+    #[test]
+    fn recommends_similar_thai_characters_and_respects_safe_mode() {
+        let idx = CatalogIndex::new();
+        let tsv = [
+            "c1\tคิริน\tอัลฟ่าอบอุ่น\tอัลฟ่า,โรแมนติก,ดราม่า\t10000\t3\t1700000000\t0\t1",
+            "c2\tเรย์\tอีนิกม่า\tอัลฟ่า,โรแมนติก\t8000\t2\t1700000010\t0\t1",
+            "c3\tหลงเหว่ย\tมาเฟีย18+\tมาเฟีย,18+\t20000\t1\t1700000020\t1\t1",
+        ]
+        .join("\n");
+        idx.sync_tsv(&tsv);
+
+        let rec = idx.recommend_from_json(r#"{"character_id":"c1","safe_mode":true,"limit":2}"#);
+        assert!(rec.contains(r#""c2""#));
+        assert!(!rec.contains(r#""c1""#));
+        assert!(!rec.contains(r#""c3""#));
     }
 }

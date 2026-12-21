@@ -49,6 +49,39 @@ export function checkRateLimit(key: string, limit: number, windowMs: number): Ra
   return { allowed: true, remaining: limit - existing.count, retryAfter: 0 };
 }
 
+/**
+ * Process-shared rate limiter backed by the Rust Core Engine (`POST /rate-limit/check`),
+ * with zero-latency fallback to the local in-process map if Rust is offline.
+ */
+export async function checkRateLimitWithRust(
+  key: string,
+  limit: number,
+  windowMs: number,
+): Promise<RateLimitResult> {
+  const baseUrl = process.env.RUST_ENGINE_URL || 'http://127.0.0.1:4001';
+  try {
+    const res = await fetch(`${baseUrl}/rate-limit/check`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key, limit, window_ms: windowMs }),
+      cache: 'no-store',
+      signal: AbortSignal.timeout(80),
+    });
+    if (!res.ok) return checkRateLimit(key, limit, windowMs);
+    const data = await res.json();
+    if (typeof data.allowed === 'boolean') {
+      return {
+        allowed: data.allowed,
+        remaining: Number(data.remaining) || 0,
+        retryAfter: Number(data.retry_after) || 0,
+      };
+    }
+  } catch {
+    // fallback seamlessly to local memory limiter
+  }
+  return checkRateLimit(key, limit, windowMs);
+}
+
 /** Only for tests — lets a suite start from a clean window. */
 export function resetRateLimits() {
   windows.clear();

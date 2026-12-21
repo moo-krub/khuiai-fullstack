@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { logRouteError } from '@/lib/logger';
+import { rustKvGet, rustKvSet } from '@/lib/rust-engine';
 
 /**
  * Reads live data, so it must not be statically prerendered — Next otherwise
@@ -14,6 +15,18 @@ export const dynamic = 'force-dynamic';
  */
 export async function GET() {
   try {
+    const cached = await rustKvGet('site:config');
+    if (cached) {
+      return new Response(cached, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'public, max-age=60, stale-while-revalidate=120',
+          'X-Khui-Engine': 'rust-kv-cache',
+        },
+      });
+    }
+
     const [banners, tags, badges, sections] = await Promise.all([
       db.banner.findMany({ where: { isActive: true }, orderBy: { sortOrder: 'asc' } }),
       db.tag.findMany({ orderBy: { sortOrder: 'asc' } }),
@@ -21,7 +34,7 @@ export async function GET() {
       db.homeSection.findMany({ where: { isActive: true }, orderBy: { sortOrder: 'asc' } }),
     ]);
 
-    return NextResponse.json({
+    const payload = JSON.stringify({
       banners: {
         hero: banners.filter((b) => b.placement === 'HERO'),
         sidebar: banners.filter((b) => b.placement === 'SIDEBAR'),
@@ -29,6 +42,15 @@ export async function GET() {
       tags,
       badges,
       sections,
+    });
+    rustKvSet('site:config', payload, 120);
+    return new Response(payload, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'public, max-age=60, stale-while-revalidate=120',
+        'X-Khui-Engine': 'sqlite-primed-rust',
+      },
     });
   } catch (error) {
     logRouteError('GET /api/site', error);

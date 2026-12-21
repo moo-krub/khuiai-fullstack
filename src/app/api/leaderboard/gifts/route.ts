@@ -2,9 +2,22 @@ import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { logRouteError } from '@/lib/logger';
 import { getAuthUser } from '@/lib/auth';
+import { rustKvDelete, rustKvGet, rustKvSet } from '@/lib/rust-engine';
 
 export async function GET(request: Request) {
   try {
+    const cached = await rustKvGet('leaderboard:gifts');
+    if (cached) {
+      return new Response(cached, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'public, max-age=20, stale-while-revalidate=40',
+          'X-Khui-Engine': 'rust-kv-cache',
+        },
+      });
+    }
+
     const gifts = await db.gift.groupBy({
       by: ['characterId'],
       _sum: { amount: true },
@@ -31,7 +44,16 @@ export async function GET(request: Request) {
       };
     });
 
-    return NextResponse.json(result);
+    const payload = JSON.stringify(result);
+    rustKvSet('leaderboard:gifts', payload, 30);
+    return new Response(payload, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'public, max-age=20, stale-while-revalidate=40',
+        'X-Khui-Engine': 'sqlite-primed-rust',
+      },
+    });
   } catch (error) {
     logRouteError('GET /api/leaderboard/gifts', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
@@ -60,6 +82,8 @@ export async function POST(request: Request) {
     ]);
 
     const updatedUser = await db.user.findUnique({ where: { id: authUser.userId }, select: { coins: true } });
+    rustKvDelete('leaderboard:gifts');
+    rustKvDelete('rankings:weekly');
     return NextResponse.json({ success: true, newBalance: updatedUser?.coins });
   } catch (error) {
     logRouteError('POST /api/leaderboard/gifts', error);

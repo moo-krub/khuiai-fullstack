@@ -2,12 +2,12 @@ import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { logRouteError, logWarning } from '@/lib/logger';
 import { getAuthUser } from '@/lib/auth';
-import { checkRateLimit } from '@/lib/rate-limit';
+import { checkRateLimitWithRust } from '@/lib/rate-limit';
 import {
   HISTORY_TURNS, CHAT_LIMIT, CHAT_WINDOW_MS, CHAT_DAILY_LIMIT, DAY_MS,
   hasAiCredentials, streamMockResponse, streamOpenAIResponse, type PlayerPersona,
 } from '@/lib/chat-stream';
-import { analyzeAffinityWithRust, sanitizeThaiTextWithRust } from '@/lib/rust-engine';
+import { analyzeAffinityWithRust, budgetHistoryWithRust, sanitizeThaiTextWithRust } from '@/lib/rust-engine';
 
 function sanitizePersona(raw: unknown): PlayerPersona | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -62,14 +62,14 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const persona = sanitizePersona(rawPersona);
 
     // Checked after validation so a malformed request does not consume quota.
-    const burst = checkRateLimit(`chat:min:${authUser.userId}`, CHAT_LIMIT, CHAT_WINDOW_MS);
+    const burst = await checkRateLimitWithRust(`chat:min:${authUser.userId}`, CHAT_LIMIT, CHAT_WINDOW_MS);
     if (!burst.allowed) {
       return NextResponse.json(
         { error: 'ส่งข้อความเร็วเกินไป กรุณารอสักครู่' },
         { status: 429, headers: { 'Retry-After': String(burst.retryAfter) } }
       );
     }
-    const daily = checkRateLimit(`chat:day:${authUser.userId}`, CHAT_DAILY_LIMIT, DAY_MS);
+    const daily = await checkRateLimitWithRust(`chat:day:${authUser.userId}`, CHAT_DAILY_LIMIT, DAY_MS);
     if (!daily.allowed) {
       return NextResponse.json(
         { error: 'คุณคุยครบโควตาของวันนี้แล้ว พรุ่งนี้มาคุยกันต่อนะ' },
@@ -92,7 +92,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       take: HISTORY_TURNS,
       select: { role: true, content: true },
     });
-    const history = recent.reverse();
+    const budgeted = await budgetHistoryWithRust(
+      recent.reverse(),
+      Number(process.env.AI_HISTORY_TOKEN_BUDGET) || 2500
+    );
+    const history = budgeted.messages;
 
     const stream = new ReadableStream({
       async start(controller) {

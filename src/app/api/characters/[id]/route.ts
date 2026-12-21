@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { logRouteError } from '@/lib/logger';
 import { getAuthUser } from '@/lib/auth';
+import { invalidateRustCatalogCache, recommendCharactersWithRust, rustKvDelete } from '@/lib/rust-engine';
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -63,9 +64,29 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
         })
       : [];
 
+    const recIds = await recommendCharactersWithRust(character.id, character.tags, 6);
+    const similarRaw = recIds.length > 0
+      ? await db.character.findMany({
+          where: { id: { in: recIds }, isPublic: true },
+          select: {
+            id: true,
+            name: true,
+            tagline: true,
+            avatarUrl: true,
+            chatCount: true,
+            isAdult: true,
+            isExclusive: true,
+          },
+        })
+      : [];
+    const similarCharacters = recIds
+      .map((recId) => similarRaw.find((c) => c.id === recId))
+      .filter((c): c is NonNullable<typeof c> => Boolean(c));
+
     const payload = {
       ...character,
       moreFromCreator,
+      similarCharacters,
       viewer: { hasLiked: Boolean(liked), hasBookmarked: Boolean(bookmarked) },
     };
 
@@ -112,6 +133,8 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
         ...(typeof rawRoleTemplate === 'string' && { roleTemplate: rawRoleTemplate }),
       },
     });
+    invalidateRustCatalogCache();
+    rustKvDelete('rankings:weekly');
     return NextResponse.json({ character: updated, ...updated });
   } catch (error) {
     logRouteError('PUT /api/characters/[id]', error);
@@ -130,6 +153,8 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
     if (character.creatorId !== authUser.userId) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
 
     await db.character.delete({ where: { id } });
+    invalidateRustCatalogCache();
+    rustKvDelete('rankings:weekly');
     return NextResponse.json({ success: true });
   } catch (error) {
     logRouteError('DELETE /api/characters/[id]', error);

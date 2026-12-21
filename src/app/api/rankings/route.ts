@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { logRouteError } from '@/lib/logger';
+import { rustKvGet, rustKvSet } from '@/lib/rust-engine';
 
 /**
  * Reads live data, so it must not be statically prerendered — Next otherwise
@@ -26,6 +27,18 @@ function weekLabel() {
 /** Weekly leaderboards for the explore page's "จัดอันดับ" tab. */
 export async function GET() {
   try {
+    const cached = await rustKvGet('rankings:weekly');
+    if (cached) {
+      return new Response(cached, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'public, max-age=30, stale-while-revalidate=60',
+          'X-Khui-Engine': 'rust-kv-cache',
+        },
+      });
+    }
+
     const [characters, creatorGroups, giftGroups, newCreators] = await Promise.all([
       db.character.findMany({
         where: { isPublic: true },
@@ -72,7 +85,7 @@ export async function GET() {
     // A week old or newer earns the "ใหม่" tag on the character rail.
     const weekAgo = Date.now() - 7 * 86_400_000;
 
-    return NextResponse.json({
+    const payload = JSON.stringify({
       weekLabel: weekLabel(),
       characters: characters.map((c, i) => ({
         rank: i + 1,
@@ -106,6 +119,15 @@ export async function GET() {
         };
       }),
       newCreators,
+    });
+    rustKvSet('rankings:weekly', payload, 45);
+    return new Response(payload, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'public, max-age=30, stale-while-revalidate=60',
+        'X-Khui-Engine': 'sqlite-primed-rust',
+      },
     });
   } catch (error) {
     logRouteError('GET /api/rankings', error);

@@ -12,6 +12,12 @@ export interface RustHealth {
   version?: string;
   uptimeMs?: number;
   requestsServed?: number;
+  indexedCharacters?: number;
+  cacheHits?: number;
+  kvKeys?: number;
+  kvHits?: number;
+  rateLimitChecks?: number;
+  poolThreads?: number;
 }
 
 export interface AffinityResult {
@@ -64,9 +70,15 @@ export async function getRustEngineHealth(): Promise<RustHealth> {
     return {
       online: true,
       engine: data.engine || 'khui-engine-rust',
-      version: data.version || '0.1.0',
+      version: data.version || '0.4.0',
       uptimeMs: typeof data.uptime_ms === 'number' ? data.uptime_ms : 0,
       requestsServed: typeof data.requests_served === 'number' ? data.requests_served : 0,
+      indexedCharacters: typeof data.indexed_characters === 'number' ? data.indexed_characters : 0,
+      cacheHits: typeof data.cache_hits === 'number' ? data.cache_hits : 0,
+      kvKeys: typeof data.kv_keys === 'number' ? data.kv_keys : 0,
+      kvHits: typeof data.kv_hits === 'number' ? data.kv_hits : 0,
+      rateLimitChecks: typeof data.rate_limit_checks === 'number' ? data.rate_limit_checks : 0,
+      poolThreads: typeof data.pool_threads === 'number' ? data.pool_threads : 0,
     };
   } catch {
     return { online: false, engine: 'ts-fallback' };
@@ -154,6 +166,123 @@ export function invalidateRustCatalogCache(): void {
     method: 'DELETE',
     signal: AbortSignal.timeout(200),
   }).catch(() => {});
+}
+
+export async function rustKvGet(key: string): Promise<string | null> {
+  try {
+    const res = await fetch(`${RUST_ENGINE_URL}/kv/${encodeURIComponent(key)}`, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(100),
+    });
+    if (!res.ok) return null;
+    return await res.text();
+  } catch {
+    return null;
+  }
+}
+
+export function rustKvSet(key: string, jsonPayload: string, ttlSecs = 60): void {
+  fetch(`${RUST_ENGINE_URL}/kv/${encodeURIComponent(key)}?ttl=${Math.max(5, Math.round(ttlSecs))}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: jsonPayload,
+    signal: AbortSignal.timeout(300),
+  }).catch(() => {});
+}
+
+export function rustKvDelete(key: string): void {
+  fetch(`${RUST_ENGINE_URL}/kv/${encodeURIComponent(key)}`, {
+    method: 'DELETE',
+    signal: AbortSignal.timeout(200),
+  }).catch(() => {});
+}
+
+function estimateTokensLocal(text: string): number {
+  let thai = 0;
+  let other = 0;
+  for (const ch of text) {
+    const code = ch.charCodeAt(0);
+    if (code >= 0x0e00 && code <= 0x0e7f) thai += 1;
+    else if (!/\s/.test(ch)) other += 1;
+  }
+  return Math.max(1, Math.ceil(thai / 2) + Math.ceil(other / 4));
+}
+
+export async function budgetHistoryWithRust<T extends { role: string; content: string }>(
+  messages: T[],
+  maxTokens = 2500,
+): Promise<{ messages: T[]; totalTokens: number; dropped: number; engine: 'rust' | 'ts-fallback' }> {
+  if (messages.length <= 2) {
+    const total = messages.reduce((sum, m) => sum + estimateTokensLocal(m.content), 0);
+    return { messages, totalTokens: total, dropped: 0, engine: 'rust' };
+  }
+
+  try {
+    const lines = [
+      `max_tokens=${Math.max(200, Math.round(maxTokens))}`,
+      ...messages.map((m, i) => `${i}\t${m.content.replace(/[\r\n\t]+/g, ' ')}`),
+    ];
+    const res = await fetch(`${RUST_ENGINE_URL}/budget-history`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+      body: lines.join('\n'),
+      cache: 'no-store',
+      signal: AbortSignal.timeout(150),
+    });
+    if (!res.ok) throw new Error('rust budget-history unavailable');
+    const data = await res.json();
+    const indices: number[] = Array.isArray(data.keep_indices) ? data.keep_indices : [];
+    const kept = indices.filter((i) => i >= 0 && i < messages.length).map((i) => messages[i]);
+    if (kept.length === 0) throw new Error('empty budget result');
+    return {
+      messages: kept,
+      totalTokens: Number(data.total_tokens) || 0,
+      dropped: Number(data.dropped) || messages.length - kept.length,
+      engine: 'rust',
+    };
+  } catch {
+    // TS fallback: keep newest turns within budget (minimum last 2)
+    let used = 0;
+    const chosen: number[] = [];
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const tok = estimateTokensLocal(messages[i].content);
+      const fromEnd = messages.length - 1 - i;
+      if (fromEnd < 2 || used + tok <= maxTokens) {
+        chosen.push(i);
+        used += tok;
+      } else break;
+    }
+    chosen.sort((a, b) => a - b);
+    const kept = chosen.map((i) => messages[i]);
+    return { messages: kept, totalTokens: used, dropped: messages.length - kept.length, engine: 'ts-fallback' };
+  }
+}
+
+export async function recommendCharactersWithRust(
+  characterId: string,
+  tags?: string | null,
+  limit = 6,
+  safeMode = false,
+): Promise<string[]> {
+  try {
+    const res = await fetch(`${RUST_ENGINE_URL}/catalog/recommend`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        character_id: characterId,
+        tags: tags ?? '',
+        limit,
+        safe_mode: safeMode,
+      }),
+      cache: 'no-store',
+      signal: AbortSignal.timeout(120),
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data.ids) ? data.ids.filter((id: unknown): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
 }
 
 // Keep Thai, ASCII/Latin, Latin-1 Supplement, general punctuation/symbols, variation selectors, and Emoji.

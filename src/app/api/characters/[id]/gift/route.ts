@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { logRouteError } from '@/lib/logger';
 import { getAuthUser } from '@/lib/auth';
+import { rustKvDelete } from '@/lib/rust-engine';
 
 const DEFAULT_GIFT_AMOUNT = 10;
 const MAX_GIFT_AMOUNT = 1_000_000;
@@ -73,6 +74,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       return NextResponse.json({ error: 'Insufficient coins balance' }, { status: 400 });
     }
 
+    rustKvDelete('leaderboard:gifts');
+    rustKvDelete('rankings:weekly');
     return NextResponse.json({ success: true, gift }, { status: 201 });
   } catch (error) {
     logRouteError('POST /api/characters/[id]/gift', error);
