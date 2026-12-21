@@ -120,6 +120,7 @@ function ChatContent() {
   const [atmosphereOpen, setAtmosphereOpen] = useState(false);
   const [fallbackNotice, setFallbackNotice] = useState(false);
   const [attachedImage, setAttachedImage] = useState<string | null>(null);
+  const [attachedPreview, setAttachedPreview] = useState<string | null>(null);
   const [uploadingImage, setUploadingImage] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
@@ -277,6 +278,10 @@ function ChatContent() {
     setFallbackNotice(false);
     setAtmosphereOpen(false);
     setAttachedImage(null);
+    setAttachedPreview((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
     setUploadError(null);
     setLightboxUrl(null);
     setInput('');
@@ -434,6 +439,11 @@ function ChatContent() {
     }
     setUploadError(null);
     setUploadingImage(true);
+    const localPreview = URL.createObjectURL(file);
+    setAttachedPreview((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return localPreview;
+    });
     try {
       const form = new FormData();
       form.append('file', file);
@@ -445,11 +455,19 @@ function ChatContent() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.url) {
         setUploadError(data.error || 'อัปโหลดรูปภาพไม่สำเร็จ');
+        setAttachedPreview((prev) => {
+          if (prev) URL.revokeObjectURL(prev);
+          return null;
+        });
         return;
       }
       setAttachedImage(data.url as string);
     } catch {
       setUploadError('เชื่อมต่อเซิร์ฟเวอร์อัปโหลดไม่สำเร็จ');
+      setAttachedPreview((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return null;
+      });
     } finally {
       setUploadingImage(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -486,6 +504,10 @@ function ChatContent() {
     if ((!content && !imageToSend) || (!conversationId && !character) || streaming || uploadingImage) return;
     setInput('');
     setAttachedImage(null);
+    setAttachedPreview((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
     setUploadError(null);
     const storedText = content || '(ส่งรูปภาพ)';
     const userMsg: Message = {
@@ -1292,22 +1314,33 @@ function ChatContent() {
               </div>
             )}
 
-            {(attachedImage || uploadingImage) && (
+            {(attachedImage || attachedPreview || uploadingImage) && (
               <div className="mb-2 flex items-center gap-3 rounded-xl border border-white/15 bg-black/35 p-2 backdrop-blur-md animate-fade-in">
-                {uploadingImage ? (
+                {uploadingImage && !attachedPreview ? (
                   <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-white/5">
                     <Loader2 className="h-5 w-5 animate-spin text-[#FAAF40]" />
                   </div>
-                ) : attachedImage ? (
+                ) : (attachedPreview || attachedImage) ? (
                   <div className="relative shrink-0">
                     <img
-                      src={attachedImage}
+                      src={attachedPreview || attachedImage || ''}
                       alt="พรีวิวรูปที่แนบ"
                       className="h-14 w-14 rounded-lg object-cover ring-1 ring-white/25"
                     />
+                    {uploadingImage && (
+                      <span className="absolute inset-0 flex items-center justify-center rounded-lg bg-black/45">
+                        <Loader2 className="h-4 w-4 animate-spin text-[#FAAF40]" />
+                      </span>
+                    )}
                     <button
                       type="button"
-                      onClick={() => setAttachedImage(null)}
+                      onClick={() => {
+                        setAttachedImage(null);
+                        setAttachedPreview((prev) => {
+                          if (prev) URL.revokeObjectURL(prev);
+                          return null;
+                        });
+                      }}
                       aria-label="ลบรูปที่แนบ"
                       title="ลบรูปภาพ"
                       className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-black/80 text-white ring-1 ring-white/30 hover:bg-destructive"
