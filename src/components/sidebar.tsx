@@ -1,15 +1,15 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useAuth } from '@/lib/auth-context';
 import {
   Archive, ChevronRight, Code, Compass, Globe, Layers, Link2,
-  MessageSquare, Moon, Plus, Search, Sun, X, Sparkles,
+  MessageSquare, Moon, Plus, Search, Sun, Trash2, X, Sparkles,
 } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import { useSiteContent } from '@/lib/use-site-content';
-import { CHAT_LIST_CHANGED, CHAT_ZEN_CHANGED } from '@/lib/chat-events';
+import { ACTIVE_CONVERSATION_CHANGED, CHAT_LIST_CHANGED, CHAT_ZEN_CHANGED, notifyChatListChanged } from '@/lib/chat-events';
 
 interface ChatItem {
   id: string;
@@ -34,7 +34,10 @@ export function Sidebar() {
   const [codeFeedback, setCodeFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [rustOnline, setRustOnline] = useState(false);
   const [chatZen, setChatZen] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const pathname = usePathname();
+  const router = useRouter();
 
   useEffect(() => {
     const syncZen = () => {
@@ -73,7 +76,7 @@ export function Sidebar() {
     return () => window.removeEventListener(CHAT_LIST_CHANGED, onChanged);
   }, []);
 
-  // Read active ?conversation= safely without useSearchParams() so static prerendering stays intact.
+  // Keep active ?conversation= highlight in sync across soft navigations & lazy chat creation
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
@@ -81,8 +84,18 @@ export function Sidebar() {
   }, [pathname, refreshKey]);
 
   useEffect(() => {
+    function onActiveChanged(e: Event) {
+      const detail = (e as CustomEvent<{ conversationId?: string | null }>).detail;
+      setActiveConvId(detail?.conversationId ?? null);
+    }
+    window.addEventListener(ACTIVE_CONVERSATION_CHANGED, onActiveChanged);
+    return () => window.removeEventListener(ACTIVE_CONVERSATION_CHANGED, onActiveChanged);
+  }, []);
+
+  useEffect(() => {
     if (!user || !token) { setChats([]); return; }
-    const url = showArchived ? '/api/conversations?archived=true' : '/api/conversations';
+    // Only show real conversations that have at least 1 message (no empty ghost chats!)
+    const url = showArchived ? '/api/conversations?archived=true&hasMessages=true' : '/api/conversations?hasMessages=true';
     fetch(url, { headers: { Authorization: `Bearer ${token}` } })
       .then((r) => (r.ok ? r.json() : []))
       .then((data) => {
@@ -97,6 +110,32 @@ export function Sidebar() {
       })
       .catch(() => {});
   }, [user, token, pathname, refreshKey, showArchived]);
+
+  async function handleDeleteChat(id: string) {
+    if (!token || deletingId) return;
+    if (confirmDeleteId !== id) {
+      setConfirmDeleteId(id);
+      return;
+    }
+    setDeletingId(id);
+    try {
+      const res = await fetch(`/api/conversations/${id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        setChats((prev) => prev.filter((c) => c.id !== id));
+        setConfirmDeleteId(null);
+        notifyChatListChanged();
+        if (activeConvId === id) {
+          setActiveConvId(null);
+          router.replace('/chat');
+        }
+      }
+    } finally {
+      setDeletingId(null);
+    }
+  }
 
   useEffect(() => {
     if (!codeModalOpen) return;
@@ -288,25 +327,50 @@ export function Sidebar() {
                 {tab === 'private' && visible.length > 0 ? (
                   visible.map((c) => {
                     const isActive = activeConvId === c.id;
+                    const confirming = confirmDeleteId === c.id;
                     return (
-                      <Link
+                      <div
                         key={c.id}
-                        href={`/chat?conversation=${c.id}`}
-                        className={`my-0.5 flex w-full items-center gap-2.5 rounded-xl p-1.5 transition-all ${
+                        onMouseLeave={() => confirming && setConfirmDeleteId(null)}
+                        className={`group/chat my-0.5 flex w-full items-center gap-1 rounded-xl p-1 pr-1.5 transition-all ${
                           isActive
-                            ? 'bg-[#F2572B]/12 text-foreground ring-1 ring-[#F2572B]/30'
+                            ? 'bg-[#F2572B]/14 text-foreground ring-1 ring-[#F2572B]/35'
                             : 'text-foreground/90 hover:bg-accent/70'
                         }`}
                       >
-                        <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full khui-gradient text-xs font-bold text-white ring-1 ring-border/50">
-                          {c.avatarUrl ? (
-                            <img src={c.avatarUrl} alt={c.title} className="h-full w-full object-cover" draggable={false} />
-                          ) : (
-                            c.title.slice(0, 1)
-                          )}
-                        </span>
-                        <span className="truncate font-athiti text-sm font-medium">{c.title}</span>
-                      </Link>
+                        <Link
+                          href={`/chat?conversation=${c.id}`}
+                          onClick={() => setActiveConvId(c.id)}
+                          className="flex min-w-0 flex-1 items-center gap-2.5 p-0.5"
+                        >
+                          <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full khui-gradient text-xs font-bold text-white ring-1 ring-border/50">
+                            {c.avatarUrl ? (
+                              <img src={c.avatarUrl} alt={c.title} className="h-full w-full object-cover" draggable={false} />
+                            ) : (
+                              c.title.slice(0, 1)
+                            )}
+                          </span>
+                          <span className="truncate font-athiti text-sm font-medium">{c.title}</span>
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            handleDeleteChat(c.id);
+                          }}
+                          disabled={deletingId === c.id}
+                          aria-label={confirming ? 'กดอีกครั้งเพื่อยืนยันลบแชท' : 'ลบแชทนี้'}
+                          title={confirming ? 'กดอีกครั้งเพื่อยืนยันลบถาวร' : 'ลบแชทนี้'}
+                          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-all ${
+                            confirming
+                              ? 'bg-destructive text-white opacity-100'
+                              : 'text-muted-foreground opacity-0 hover:bg-destructive/15 hover:text-destructive group-hover/chat:opacity-100 focus:opacity-100'
+                          }`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     );
                   })
                 ) : (

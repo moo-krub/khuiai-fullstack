@@ -14,6 +14,7 @@ export default function ShopPage() {
   const [loading, setLoading] = useState(true);
   const [purchasing, setPurchasing] = useState<string | null>(null);
   const [successId, setSuccessId] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
     fetch('/api/coins/packages')
@@ -26,17 +27,26 @@ export default function ShopPage() {
 
   async function handlePurchase(pkg: CoinPackage) {
     if (!token) { router.push(loginWithNext()); return; }
+    setErrorMsg(null);
     setPurchasing(pkg.id);
-    const res = await fetch('/api/coins/purchase', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ packageId: pkg.id }),
-    });
-    setPurchasing(null);
-    if (res.ok) {
-      setSuccessId(pkg.id);
-      await refreshUser();
-      setTimeout(() => setSuccessId(null), 3000);
+    try {
+      const res = await fetch('/api/coins/purchase', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ packageId: pkg.id }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setSuccessId(pkg.id);
+        await refreshUser();
+        setTimeout(() => setSuccessId(null), 3000);
+      } else {
+        setErrorMsg(data.error || 'ไม่สามารถดำเนินการเติมคอยน์ได้ในขณะนี้');
+      }
+    } catch {
+      setErrorMsg('เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
+    } finally {
+      setPurchasing(null);
     }
   }
 
@@ -60,6 +70,12 @@ export default function ShopPage() {
             </div>
           )}
         </div>
+
+        {errorMsg && (
+          <div className="mb-6 rounded-2xl border border-amber-500/40 bg-amber-500/12 px-4 py-3 text-center font-athiti text-sm font-medium text-amber-600 dark:text-amber-300">
+            {errorMsg}
+          </div>
+        )}
 
         {loading ? (
           <div className="flex justify-center py-20">

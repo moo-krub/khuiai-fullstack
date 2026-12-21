@@ -30,12 +30,14 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const archived = searchParams.get('archived') === 'true';
     const characterId = searchParams.get('characterId');
+    const hasMessages = searchParams.get('hasMessages') === 'true';
 
     const conversations = await db.conversation.findMany({
       where: {
         userId: authUser.userId,
         ...(characterId ? { characterId } : {}),
         ...(archived ? { archivedAt: { not: null } } : { archivedAt: null }),
+        ...(hasMessages ? { messages: { some: {} } } : {}),
       },
       orderBy: { updatedAt: 'desc' },
       take: 200,

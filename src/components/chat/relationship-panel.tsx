@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
-  Heart, Flame, CalendarDays, MessageSquare, Archive, Cpu, NotebookPen, Check, User, X, Sparkles, UserRound,
+  Heart, Flame, CalendarDays, MessageSquare, Archive, Cpu, NotebookPen, Check, User, X, Sparkles, UserRound, Trash2,
 } from 'lucide-react';
 import { compactNumber } from '@/lib/i18n';
 import { CONVERSATION_UPDATED } from '@/lib/chat-events';
@@ -52,6 +52,7 @@ export function RelationshipPanel({
   conversationId,
   token,
   onArchived,
+  onDeleted,
   desktopOpen = true,
   mobileOpen = false,
   onCloseMobile,
@@ -59,6 +60,7 @@ export function RelationshipPanel({
   conversationId: string;
   token: string;
   onArchived?: () => void;
+  onDeleted?: () => void;
   desktopOpen?: boolean;
   mobileOpen?: boolean;
   onCloseMobile?: () => void;
@@ -69,6 +71,7 @@ export function RelationshipPanel({
   const [notes, setNotes] = useState('');
   const [savedNotes, setSavedNotes] = useState('');
   const [saving, setSaving] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [notice, setNotice] = useState('');
 
   const headers = { Authorization: `Bearer ${token}` };
@@ -320,6 +323,38 @@ export function RelationshipPanel({
           >
             <Archive className="h-3.5 w-3.5" />
             {archived ? 'เอาออกจากที่จัดเก็บ' : 'จัดเก็บแชทนี้'}
+          </button>
+
+          <button
+            type="button"
+            onClick={async () => {
+              if (!confirmDelete) {
+                setConfirmDelete(true);
+                return;
+              }
+              setSaving(true);
+              const res = await fetch(`/api/conversations/${conversationId}`, {
+                method: 'DELETE',
+                headers,
+              });
+              setSaving(false);
+              if (res.ok) {
+                setConfirmDelete(false);
+                onDeleted?.();
+              } else {
+                setNotice('ลบแชทไม่สำเร็จ');
+              }
+            }}
+            disabled={saving}
+            onBlur={() => setConfirmDelete(false)}
+            className={`flex w-full items-center justify-center gap-1.5 rounded-full border py-2 font-athiti text-xs font-bold transition-colors disabled:opacity-40 ${
+              confirmDelete
+                ? 'border-destructive bg-destructive text-white hover:bg-destructive/90'
+                : 'border-destructive/30 text-destructive/80 hover:border-destructive/60 hover:bg-destructive/10 hover:text-destructive'
+            }`}
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            {confirmDelete ? 'กดอีกครั้งเพื่อยืนยันลบถาวร' : 'ลบแชทนี้'}
           </button>
 
           {notice && (

@@ -20,6 +20,7 @@ import { parseShortcuts, parseBannedWords, containsBannedWord, type Shortcut } f
 import { HiddenReply } from '@/components/chat/hidden-reply';
 import {
   PERSONA_CHANGED,
+  notifyActiveConversationChanged,
   notifyChatListChanged,
   notifyChatZenChanged,
   notifyConversationUpdated,
@@ -195,12 +196,15 @@ function ChatContent() {
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const suggestReqRef = useRef(0);
 
-  async function fetchSuggestions(convId: string) {
-    if (!convId || !token) return;
+  async function fetchSuggestions(convId: string | null, charIdFallback?: string | null) {
+    if ((!convId && !charIdFallback) || !token) return;
     const reqId = ++suggestReqRef.current;
     setSuggestionsLoading(true);
     try {
-      const res = await fetch(`/api/conversations/${convId}/suggestions`, {
+      const endpoint = convId
+        ? `/api/conversations/${convId}/suggestions`
+        : `/api/characters/${charIdFallback}/suggestions`;
+      const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({
@@ -220,11 +224,11 @@ function ChatContent() {
   }
 
   useEffect(() => {
-    if (!conversationId || loading) return;
+    if (loading || (!conversationId && !character?.id)) return;
     setSuggestions([]);
-    fetchSuggestions(conversationId);
+    fetchSuggestions(conversationId, character?.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [conversationId, loading]);
+  }, [conversationId, character?.id, loading]);
 
   const readingMode = readingModeOverride ?? Boolean(user?.readingMode);
   const bannedWords = parseBannedWords(user?.bannedWords);
@@ -259,6 +263,15 @@ function ChatContent() {
     }
 
     let alive = true;
+    // Reset transient UI state cleanly when switching conversations or characters
+    stopSpeaking();
+    setSpeakingId(null);
+    setEditingId(null);
+    setEditDraft('');
+    setFallbackNotice(false);
+    setAtmosphereOpen(false);
+    setInput('');
+    setSuggestions([]);
     setLoading(true);
     setEmptyState(false);
     setMessages([]);
@@ -278,10 +291,12 @@ function ChatContent() {
           if (!alive) return;
           if (!convRes?.conversation) {
             setEmptyState(true);
+            notifyActiveConversationChanged(null);
             return;
           }
           const conv = convRes.conversation;
           setConversationId(conv.id);
+          notifyActiveConversationChanged(conv.id);
           if (conv.character) {
             setCharacter({
               id: conv.character.id,
@@ -305,22 +320,33 @@ function ChatContent() {
           return;
         }
 
-        // Case 2: Opening or starting a chat with a character (?character=<id>)
+        // Case 2: Opening a character (?character=<id>) — LAZY creation!
+        // Never create an empty conversation row in DB or sidebar until the user sends a real message.
         if (charId) {
-          const [charData, convData] = await Promise.all([
-            fetch(`/api/characters/${charId}`, { headers }).then((r) => r.json()),
-            fetch('/api/conversations', {
-              method: 'POST',
-              headers: { ...headers, 'Content-Type': 'application/json' },
-              body: JSON.stringify({ characterId: charId, newChat: wantsNewChat }),
-            }).then((r) => r.json()),
+          const [charData, existingList] = await Promise.all([
+            fetch(`/api/characters/${charId}`, { headers }).then((r) => (r.ok ? r.json() : null)),
+            wantsNewChat
+              ? Promise.resolve([])
+              : fetch(`/api/conversations?characterId=${charId}&hasMessages=true`, { headers }).then((r) =>
+                  r.ok ? r.json() : [],
+                ),
           ]);
           if (!alive) return;
-          if (charData.character) setCharacter(charData.character);
-          if (convData.conversation) {
-            setConversationId(convData.conversation.id);
-            notifyChatListChanged();
-            const msgs = await fetch(`/api/conversations/${convData.conversation.id}/messages`, { headers }).then((r) =>
+          if (!charData?.character) {
+            setEmptyState(true);
+            notifyActiveConversationChanged(null);
+            return;
+          }
+          setCharacter(charData.character);
+
+          const existing = Array.isArray(existingList) ? existingList[0] : null;
+          if (!wantsNewChat && existing?.id) {
+            setConversationId(existing.id);
+            notifyActiveConversationChanged(existing.id);
+            if (typeof window !== 'undefined') {
+              window.history.replaceState(null, '', `/chat?conversation=${existing.id}`);
+            }
+            const msgs = await fetch(`/api/conversations/${existing.id}/messages`, { headers }).then((r) =>
               r.ok ? r.json() : [],
             );
             if (!alive) return;
@@ -328,17 +354,22 @@ function ChatContent() {
               setMessages(msgs);
               setLikedIds(new Set(msgs.filter((m: any) => m.likedAt).map((m: any) => m.id)));
             }
+          } else {
+            // Stay in Draft Mode: no DB record, no sidebar clutter until first message is sent.
+            setConversationId(null);
+            notifyActiveConversationChanged(null);
           }
           return;
         }
 
-        // Case 3: /chat with no query params -> open latest conversation or show sleek empty state
-        const list = await fetch('/api/conversations', { headers }).then((r) => (r.ok ? r.json() : []));
+        // Case 3: /chat with no query params -> open latest REAL conversation (with messages) or empty state
+        const list = await fetch('/api/conversations?hasMessages=true', { headers }).then((r) => (r.ok ? r.json() : []));
         if (!alive) return;
         if (Array.isArray(list) && list.length > 0) {
           router.replace(`/chat?conversation=${list[0].id}`);
           return;
         }
+        notifyActiveConversationChanged(null);
         setEmptyState(true);
       } catch (err) {
         console.error(err);
@@ -374,7 +405,7 @@ function ChatContent() {
 
   async function sendText(text: string) {
     const content = text.trim();
-    if (!content || !conversationId || streaming) return;
+    if (!content || (!conversationId && !character) || streaming) return;
     setInput('');
     const userMsg: Message = { id: Date.now().toString(), role: 'USER', content, createdAt: new Date().toISOString() };
     setMessages((prev) => [...prev, userMsg]);
@@ -383,7 +414,31 @@ function ChatContent() {
     setFallbackNotice(false);
 
     try {
-      const res = await fetch(`/api/conversations/${conversationId}/messages`, {
+      // Lazy creation: create the DB conversation only when the user actually sends their first message.
+      let activeConvId = conversationId;
+      let createdJustNow = false;
+      if (!activeConvId && character) {
+        const convRes = await fetch('/api/conversations', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ characterId: character.id, newChat: wantsNewChat }),
+        });
+        const convData = await convRes.json().catch(() => null);
+        if (!convRes.ok || !convData?.conversation?.id) {
+          setMessages((prev) => prev.filter((m) => m.id !== userMsg.id));
+          return;
+        }
+        activeConvId = convData.conversation.id as string;
+        createdJustNow = true;
+        setConversationId(activeConvId);
+        notifyActiveConversationChanged(activeConvId);
+        if (typeof window !== 'undefined') {
+          window.history.replaceState(null, '', `/chat?conversation=${activeConvId}`);
+        }
+      }
+      if (!activeConvId) return;
+
+      const res = await fetch(`/api/conversations/${activeConvId}/messages`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({
@@ -401,11 +456,15 @@ function ChatContent() {
         }),
       });
       const full = await consumeStream(res);
+      if (createdJustNow) {
+        notifyChatListChanged();
+      }
       if (full) {
-        notifyConversationUpdated(conversationId);
+        notifyConversationUpdated(activeConvId);
+        if (!createdJustNow) notifyChatListChanged();
         const warm = /รัก|ชอบ|คิดถึง|ยิ้ม|กอด|ห่วง|จูบ|น่ารัก|ขอบคุณ|หัวใจ|อ้อน|love|miss|hug|kiss|smile/i.test(content);
         setRelationToast(`❤️ +${warm ? 12 : 6} โรแมนติก • 🔥 +${15 + (content.length > 40 ? 5 : 0)} สนิทสนม`);
-        const fresh = await fetch(`/api/conversations/${conversationId}/messages`, {
+        const fresh = await fetch(`/api/conversations/${activeConvId}/messages`, {
           headers: { Authorization: `Bearer ${token}` },
         })
           .then((r) => (r.ok ? r.json() : null))
@@ -416,7 +475,7 @@ function ChatContent() {
         } else {
           setMessages((prev) => [...prev, { id: Date.now().toString(), role: 'ASSISTANT', content: full, createdAt: new Date().toISOString() }]);
         }
-        fetchSuggestions(conversationId);
+        fetchSuggestions(activeConvId, character?.id);
       }
     } catch (err) {
       console.error(err);
@@ -1008,7 +1067,7 @@ function ChatContent() {
             )}
 
             {/* Contextual AI Reply Suggestions (shown when expanded) */}
-            {conversationId && (
+            {(conversationId || character) && (
               <ReplySuggestions
                 suggestions={suggestions}
                 loading={suggestionsLoading}
@@ -1016,7 +1075,7 @@ function ChatContent() {
                 collapsed={suggestionsCollapsed}
                 glassMode={isGlass}
                 onToggleCollapse={toggleSuggestions}
-                onRefresh={() => fetchSuggestions(conversationId)}
+                onRefresh={() => fetchSuggestions(conversationId, character?.id)}
                 onEdit={(text) => {
                   setInput(text);
                   requestAnimationFrame(() => {
@@ -1029,7 +1088,7 @@ function ChatContent() {
 
             {/* Single-row sleek toolbar: Suggestions toggle + Persona + Minimal RP markup */}
             <div className="mb-1.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-              {conversationId && (
+              {(conversationId || character) && (
                 <button
                   type="button"
                   onClick={toggleSuggestions}
@@ -1150,7 +1209,14 @@ function ChatContent() {
           desktopOpen={desktopPanelOpen}
           mobileOpen={mobilePanelOpen}
           onCloseMobile={() => setMobilePanelOpen(false)}
-          onArchived={() => router.push('/discover')}
+          onArchived={() => {
+            notifyChatListChanged();
+            router.push('/discover');
+          }}
+          onDeleted={() => {
+            notifyChatListChanged();
+            router.replace('/chat');
+          }}
         />
       )}
 

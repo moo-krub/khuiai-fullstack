@@ -67,7 +67,7 @@ const RARITY_STYLES = {
 } as const;
 
 export function CharacterDetailDialog({ characterId, onClose }: { characterId: string; onClose: () => void }) {
-  const { token } = useAuth();
+  const { token, refreshUser } = useAuth();
   const router = useRouter();
   const [activeId, setActiveId] = useState(characterId);
   const [character, setCharacter] = useState<DetailCharacter | null>(null);
@@ -173,10 +173,12 @@ export function CharacterDetailDialog({ characterId, onClose }: { characterId: s
     }
     setQuests((qs) => qs.map((q) => (q.id === questId ? { ...q, isCompleted: true } : q)));
     setNotice(`🎉 ปลดล็อกการ์ดสำเร็จ! รับ +${body.coinsEarned} คอยน์`);
+    await refreshUser();
   }
 
   function startChat(newChat = false) {
     if (requireLogin()) return;
+    onClose();
     router.push(`/chat?character=${activeId}${newChat ? '&new=1' : ''}`);
   }
 
