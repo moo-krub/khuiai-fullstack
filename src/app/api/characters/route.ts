@@ -14,7 +14,7 @@ export async function GET(request: Request) {
         ...(search && { name: { contains: search } }),
       },
       orderBy: { chatCount: 'desc' },
-      take: 150,
+      take: 500,
       select: {
         id: true,
         name: true,
