@@ -95,10 +95,15 @@ export function modelChain(preferred?: string | null): string[] {
 export function hasAiCredentials(): boolean {
   return Boolean(
     process.env.GEMINI_API_KEY?.trim() ||
+      process.env.DEPLOY_API_KEY?.trim() ||
       process.env.MODEL_API_KEY?.trim() ||
       process.env.META_API_KEY?.trim() ||
       process.env.OPENAI_API_KEY?.trim()
   );
+}
+
+export function isDeployModel(model: string): boolean {
+  return /^(deepseek-ai|zai-org)\//i.test(model) && Boolean(process.env.DEPLOY_API_KEY?.trim());
 }
 
 export function isMetaResponsesModel(model: string): boolean {
@@ -177,6 +182,33 @@ export async function openUpstream(
 ): Promise<Response & { body: ReadableStream<Uint8Array> }> {
   const baseUrl = (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, '');
   const maxTokens = Number(process.env.AI_MAX_TOKENS) || 800;
+
+  if (isDeployModel(model)) {
+    const apiKey = process.env.DEPLOY_API_KEY?.trim();
+    const deployBase = (process.env.DEPLOY_BASE_URL || 'https://api.deploy.com/api/v1').replace(/\/+$/, '');
+    const response = await fetch(`${deployBase}/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({
+        model,
+        stream: true,
+        // Deploy models emit reasoning_content before content, so reserve extra headroom.
+        max_tokens: Math.max(maxTokens, 1600),
+        temperature: 0.8,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          ...messages.map(m => ({ role: m.role.toLowerCase() === 'user' ? 'user' : 'assistant', content: m.content })),
+          { role: 'user', content: userMessage },
+        ],
+      }),
+    });
+
+    if (!response.ok || !response.body) {
+      const detail = await response.text().catch(() => '');
+      throw new Error(`Deploy upstream ${response.status} for ${model}: ${detail.slice(0, 200)}`);
+    }
+    return response as Response & { body: ReadableStream<Uint8Array> };
+  }
 
   if (isMetaResponsesModel(model)) {
     const apiKey = process.env.MODEL_API_KEY?.trim() || process.env.META_API_KEY?.trim();
@@ -288,7 +320,33 @@ export async function generateCompletionText(
 
   for (const model of chain) {
     try {
-      if (isMetaResponsesModel(model)) {
+      if (isDeployModel(model)) {
+        const apiKey = process.env.DEPLOY_API_KEY?.trim();
+        const deployBase = (process.env.DEPLOY_BASE_URL || 'https://api.deploy.com/api/v1').replace(/\/+$/, '');
+        const res = await fetch(`${deployBase}/chat/completions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+          body: JSON.stringify({
+            model,
+            stream: false,
+            max_tokens: Math.max(maxTokens, 1200),
+            temperature: 0.82,
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: userPrompt },
+            ],
+          }),
+          signal: AbortSignal.timeout(12_000),
+        });
+        if (!res.ok) {
+          const detail = await res.text().catch(() => '');
+          throw new Error(`Deploy ${res.status}: ${detail.slice(0, 160)}`);
+        }
+        const json = await res.json();
+        const text = (json?.choices?.[0]?.message?.content || '').trim();
+        if (text) return sanitizeThaiTextLocal(text);
+        throw new Error('Empty Deploy response');
+      } else if (isMetaResponsesModel(model)) {
         const apiKey = process.env.MODEL_API_KEY?.trim() || process.env.META_API_KEY?.trim();
         const metaBase = (process.env.META_AI_BASE_URL || 'https://api.meta.ai/v1').replace(/\/+$/, '');
         const res = await fetch(`${metaBase}/responses`, {
