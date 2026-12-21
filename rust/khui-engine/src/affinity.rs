@@ -65,7 +65,7 @@ pub fn analyze_affinity(text: &str) -> AffinityReport {
         match node.kind {
             RpKind::Narration | RpKind::Speech => rp_bonus += 2,
             RpKind::Thought => rp_bonus += 3,
-            RpKind::Gradient | RpKind::Underline => rp_bonus += 1,
+            RpKind::Gradient | RpKind::Underline | RpKind::Scene => rp_bonus += 1,
             RpKind::Text => {}
         }
     }

@@ -144,5 +144,15 @@ export function registerRoleplayMarkupTests() {
       assertEquals(nodes[0].type, 'text');
       assertEquals(nodes[0].value, 'ข้อความธรรมดาไม่มีมาร์กอัป');
     });
+
+    test('M.13 Scene header parses cleanly and is skipped by speech synthesis', async () => {
+      const input = '[📍 คอนโด | ⏰ 12:45 น.] *ยิ้ม* "มาแล้วเหรอ"';
+      const nodes = parseRoleplay(input);
+      assertEquals(nodes[0].type, 'scene');
+      assertEquals(nodes[0].value, 'คอนโด | ⏰ 12:45 น.');
+      const spoken = spokenText(input);
+      assertOk(!spoken.includes('คอนโด'), 'scene header must not be spoken');
+      assertOk(spoken.includes('มาแล้วเหรอ'), 'dialogue must be spoken');
+    });
   });
 }

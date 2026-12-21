@@ -17,6 +17,7 @@ pub enum RpKind {
     Gradient,
     Underline,
     Thought,
+    Scene,
 }
 
 impl RpKind {
@@ -28,6 +29,7 @@ impl RpKind {
             RpKind::Gradient => "gradient",
             RpKind::Underline => "underline",
             RpKind::Thought => "thought",
+            RpKind::Scene => "scene",
         }
     }
 }
@@ -45,9 +47,10 @@ struct Rule {
     strip_thought: bool,
 }
 
-const RULES: [Rule; 5] = [
+const RULES: [Rule; 6] = [
     Rule { open: "/grad{", close: "}/", kind: RpKind::Gradient, strip_thought: false },
     Rule { open: "/underline{", close: "}/", kind: RpKind::Underline, strip_thought: false },
+    Rule { open: "[📍", close: "]", kind: RpKind::Scene, strip_thought: false },
     Rule { open: "[💭", close: "]", kind: RpKind::Thought, strip_thought: true },
     Rule { open: "*", close: "*", kind: RpKind::Narration, strip_thought: false },
     Rule { open: "\"", close: "\"", kind: RpKind::Speech, strip_thought: false },
@@ -74,6 +77,8 @@ pub fn parse_roleplay(input: &str) -> Vec<RpNode> {
             let mut slice = &input[from..end];
             if rule.strip_thought {
                 slice = slice.strip_prefix('💭').unwrap_or(slice).trim_start();
+            } else if rule.kind == RpKind::Scene {
+                slice = slice.strip_prefix('📍').unwrap_or(slice).trim_start();
             }
             let trimmed = slice.trim();
             if trimmed.is_empty() {
@@ -120,7 +125,7 @@ pub fn plain_text(input: &str) -> String {
 pub fn spoken_text(input: &str) -> String {
     let mut buf = String::new();
     for node in parse_roleplay(input) {
-        if node.kind == RpKind::Thought {
+        if node.kind == RpKind::Thought || node.kind == RpKind::Scene {
             continue;
         }
         if !buf.is_empty() {
@@ -168,5 +173,14 @@ mod tests {
         assert_eq!(parse_roleplay("*ไม่ปิด"), vec![RpNode { kind: RpKind::Text, value: "*ไม่ปิด".into() }]);
         assert_eq!(parse_roleplay("****"), vec![RpNode { kind: RpKind::Text, value: "****".into() }]);
         assert_eq!(parse_roleplay("\"\""), vec![RpNode { kind: RpKind::Text, value: "\"\"".into() }]);
+    }
+
+    #[test]
+    fn parses_scene_header_and_excludes_from_spoken_text() {
+        let input = "[📍 โรงอาหาร | ⏰ 12:20 น.] *ยิ้ม* \"มาแล้วเหรอ\"";
+        let nodes = parse_roleplay(input);
+        assert_eq!(nodes[0].kind, RpKind::Scene);
+        assert_eq!(nodes[0].value, "โรงอาหาร | ⏰ 12:20 น.");
+        assert_eq!(spoken_text(input), "ยิ้ม มาแล้วเหรอ");
     }
 }

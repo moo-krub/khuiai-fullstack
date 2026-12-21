@@ -27,7 +27,8 @@ export type Node =
   | { type: 'speech'; value: string }
   | { type: 'gradient'; value: string }
   | { type: 'underline'; value: string }
-  | { type: 'thought'; value: string };
+  | { type: 'thought'; value: string }
+  | { type: 'scene'; value: string };
 
 interface Rule {
   open: string;
@@ -40,6 +41,7 @@ interface Rule {
 const RULES: Rule[] = [
   { open: '/grad{', close: '}/', type: 'gradient' },
   { open: '/underline{', close: '}/', type: 'underline' },
+  { open: '[📍', close: ']', type: 'scene', strip: /^📍\s*/ },
   { open: '[💭', close: ']', type: 'thought', strip: /^💭\s*/ },
   { open: '*', close: '*', type: 'narration' },
   { open: '"', close: '"', type: 'speech' },
@@ -97,10 +99,10 @@ export function plainText(input: string): string {
     .trim();
 }
 
-/** What a screen reader or TTS voice should say: narration and speech, not inner thoughts. */
+/** What a screen reader or TTS voice should say: narration and speech, not inner thoughts or scene headers. */
 export function spokenText(input: string): string {
   return parseRoleplay(input)
-    .filter((n) => n.type !== 'thought')
+    .filter((n) => n.type !== 'thought' && n.type !== 'scene')
     .map((n) => n.value)
     .join(' ')
     .replace(/\s+/g, ' ')

@@ -1,20 +1,30 @@
 'use client';
 import { memo, useMemo, useState } from 'react';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, MapPin } from 'lucide-react';
 import { parseRoleplay, type Node } from '@/lib/rp-markup';
 
 /**
- * Renders a message's roleplay markup in theme-aware 2027 editorial typography.
- * Narration, dialogue, and collapsed inner thoughts each have a distinct visual voice.
+ * Renders a message's roleplay markup in theme-aware 2027 living-novel typography.
+ * Supports frosted Scene Headers (`[📍 ...]`), expanded Inner Thoughts (`[💭 ...]`),
+ * narration (`*...*`), dialogue (`"..."`), gradient highlights, and underline.
  */
 export const RoleplayText = memo(function RoleplayText({ text, streaming = false }: { text: string; streaming?: boolean }) {
   const nodes = useMemo(() => parseRoleplay(text), [text]);
 
   return (
     <span className="font-athiti text-sm leading-relaxed">
-      {nodes.map((node, i) => (
-        <Piece key={i} node={node} />
-      ))}
+      {nodes.map((node, i) => {
+        const prev = i > 0 ? nodes[i - 1] : null;
+        const afterBlock = prev?.type === 'scene' || prev?.type === 'thought';
+        if (afterBlock && node.type === 'text' && !node.value.trim()) {
+          return null;
+        }
+        const trimmedNode =
+          afterBlock && node.type === 'text'
+            ? { ...node, value: node.value.replace(/^\s+/, '') }
+            : node;
+        return <Piece key={i} node={trimmedNode} />;
+      })}
       {streaming && (
         <span className="ml-0.5 inline-block h-4 w-1.5 align-middle rounded-sm bg-[#F2572B] animate-pulse" />
       )}
@@ -24,6 +34,8 @@ export const RoleplayText = memo(function RoleplayText({ text, streaming = false
 
 function Piece({ node }: { node: Node }) {
   switch (node.type) {
+    case 'scene':
+      return <SceneHeader value={node.value} />;
     case 'narration':
       return <em className="text-muted-foreground">{node.value}</em>;
     case 'speech':
@@ -43,22 +55,41 @@ function Piece({ node }: { node: Node }) {
   }
 }
 
+function SceneHeader({ value }: { value: string }) {
+  const parts = value
+    .split('|')
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  return (
+    <span className="mb-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-border/60 bg-muted/55 px-3 py-1.5 font-athiti text-[11px] font-medium text-foreground/90 backdrop-blur-sm dark:border-white/12 dark:bg-white/[0.06] dark:text-amber-100/90">
+      <MapPin className="h-3 w-3 shrink-0 text-[#FAAF40]" />
+      {parts.map((part, idx) => (
+        <span key={idx} className="inline-flex items-center gap-2">
+          {idx > 0 && <span className="text-muted-foreground/60">•</span>}
+          <span>{part}</span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
 function Thought({ value }: { value: string }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(true);
   return (
     <span className="my-1.5 block">
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
-        className="inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-muted/80 px-2.5 py-0.5 font-athiti text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        className="inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-muted/70 px-2.5 py-0.5 font-athiti text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground dark:border-white/12 dark:bg-white/[0.07]"
       >
         <span aria-hidden="true">💭</span>
         {open ? 'ซ่อนความในใจ' : 'ความในใจ'}
         <ChevronDown className={`h-3 w-3 transition-transform duration-200 ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && (
-        <span className="mt-1.5 block rounded-r-lg border-l-2 border-[#F2572B]/60 bg-muted/45 px-2.5 py-1.5 font-athiti text-xs italic text-muted-foreground animate-fade-in">
+        <span className="mb-2 mt-1.5 block rounded-r-xl border-l-2 border-[#FAAF40]/75 bg-muted/45 px-3 py-2 font-athiti text-xs italic leading-relaxed text-muted-foreground animate-fade-in dark:bg-white/[0.05] dark:text-white/75">
           {value}
         </span>
       )}

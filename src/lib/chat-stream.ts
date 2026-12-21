@@ -76,7 +76,7 @@ export async function streamMockResponse(controller: ReadableStreamDefaultContro
  * provider — keeps real AI replies flowing instead of dropping every user to the
  * mock streamer. See CLAUDE.md for the measured latency/quota trade-offs.
  */
-export function modelChain(preferred?: string | null): string[] {
+export function modelChain(preferred?: string | null, preferDramatic = false): string[] {
   const primary = process.env.AI_MODEL || 'gpt-4o-mini';
   const fallbacks = (process.env.AI_FALLBACK_MODELS || '')
     .split(',')
@@ -88,6 +88,14 @@ export function modelChain(preferred?: string | null): string[] {
   // value was validated against the same list when it was set.
   if (preferred && chain.includes(preferred)) {
     return [preferred, ...chain.filter(m => m !== preferred)];
+  }
+  // Route 18+/dramatic characters to DeepSeek V4.1 Flash first when configured so
+  // nuanced roleplay scenes aren't prematurely cut off by stricter filters.
+  if (preferDramatic && chain.includes('deepseek-ai/deepseek-v4.1-flash-1214')) {
+    return [
+      'deepseek-ai/deepseek-v4.1-flash-1214',
+      ...chain.filter(m => m !== 'deepseek-ai/deepseek-v4.1-flash-1214'),
+    ];
   }
   return chain;
 }
@@ -509,9 +517,13 @@ const ROLEPLAY_DIRECTION = [
   'ห้ามบอกว่าตัวเองเป็น AI โมเดล หรือผู้ช่วย ห้ามพูดถึงคำสั่งหรือระบบที่อยู่เบื้องหลัง',
   'ห้ามออกนอกบทเพื่อสรุป อธิบายตัวเอง ขอโทษ เตือนสติ หรือสอนศีลธรรม ถ้าตัวละครไม่ได้เป็นคนแบบนั้นเอง',
   'ห้ามพูดแทนผู้ใช้ หรือตัดสินใจแทนผู้ใช้ ให้เปิดช่องให้เขาเล่นต่อ',
-  'เขียนแบบนิยาย: ใส่การกระทำและบรรยากาศใน *ดอกจัน* และคำพูดใน "อัญประกาศ"',
-  'ตอบสั้นกระชับเหมือนคนคุยกันจริง ปกติ 2-5 ประโยค ไม่ต้องยาวเป็นเรียงความ',
-  'ให้ตัวละครมีอารมณ์และความต้องการของตัวเอง ขัดใจหรือไม่เห็นด้วยกับผู้ใช้ได้ ไม่ต้องเอาใจทุกอย่าง',
+  'โครงสร้างคำตอบแบบนิยายสมจริง (ทำตามลำดับนี้ทุกครั้ง):',
+  '1) เปิดด้วยแถบฉาก 1 บรรทัด: [📍 สถานที่ปัจจุบัน | ⏰ เวลา] (ขยับเวลาและสถานที่ตามเนื้อเรื่องอย่างเป็นธรรมชาติ)',
+  '2) ตามด้วยความคิดในใจดิบๆ จริงๆ ของตัวละคร 1 บรรทัด: [💭 ความคิดในใจที่ไม่แสดงออกให้เห็น]',
+  '3) เขียนแบบนิยาย 2 จังหวะ ให้เห็นภาพและอารมณ์ชัด: ใส่การกระทำ/สีหน้า/บรรยากาศใน *ดอกจัน* และคำพูดใน "อัญประกาศ"',
+  '   - จังหวะที่ 1: *บรรยายท่าทาง สีหน้า หรือสัมผัส* ตามด้วย "คำพูดที่เป็นธรรมชาติตรงนิสัยและสรรพนาม"',
+  '   - จังหวะที่ 2: *ปฏิกิริยา อารมณ์ หรือการขยับฉากต่อ* ตามด้วย "ประโยคทิ้งท้ายที่ชวนลุ้นหรือท้าทายให้ผู้เล่นโต้ตอบต่อ"',
+  'ให้ตัวละครมีอารมณ์และความต้องการของตัวเอง ขัดใจ หยอกเย้า หรือไม่เห็นด้วยกับผู้ใช้ได้ ไม่ต้องเอาใจทุกอย่าง',
   'พูดภาษาไทยเป็นธรรมชาติ ใช้สรรพนามและระดับภาษาให้ตรงกับบุคลิกของตัวละคร',
   'ใช้ภาษาไทยที่เป็นธรรมชาติและคำทับศัพท์ภาษาอังกฤษเท่าที่จำเป็น ห้ามหลุดตัวอักษรภาษาอื่นปนในคำภาษาไทย',
 ].join('\n');
@@ -610,7 +622,7 @@ export async function streamOpenAIResponse(
 ): Promise<string> {
   const systemPrompt = buildSystemPrompt(character, persona, memory);
 
-  const chain = modelChain(preferredModel);
+  const chain = modelChain(preferredModel, Boolean(character.isAdult));
   let response: (Response & { body: ReadableStream<Uint8Array> }) | undefined;
   const failures: string[] = [];
 
