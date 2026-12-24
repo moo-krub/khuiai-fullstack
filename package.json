@@ -39,7 +39,7 @@
     "tailwind-merge": "^2.2.2"
   },
   "devDependencies": {
-    "@types/bcryptjs": "^2.4.6",
+    "@types/bcryptjs": "^3.0.0",
     "@types/node": "^20.12.7",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
